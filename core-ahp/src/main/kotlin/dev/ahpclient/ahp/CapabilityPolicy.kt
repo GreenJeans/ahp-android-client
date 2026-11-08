@@ -158,5 +158,25 @@ class CapabilityPolicy private constructor(
             methods = READ_METHODS + DISPATCH_ACTION + COMPOSER_QUERIES + MANAGE_COMMANDS + MANAGE_QUERIES,
             actionTypes = INTERACT_ACTIONS + MANAGE_ACTIONS,
         )
+
+        /**
+         * Phase 0 spike only (nexus `docs/proposals/2026-11-08-hostline-nexus-integration-spec.md`, section 6.1): lets the JVM probe
+         * publish one client tool, start one turn that asks for it, and answer the call. Internal and used by nothing but the probe, so
+         * the app and [READ], [INTERACT] and [MANAGE] still refuse `session/activeClientSet`. `chat/toolCallConfirmed` is listed for the
+         * one case of the probe's own tool asking for confirmation; the policy cannot tell which tool a confirmation is for, so the
+         * probe code limits it to that tool. Replaced by a real tier if Phase A goes ahead.
+         */
+        internal val SPIKE_ACTIVE_CLIENT = CapabilityPolicy(
+            name = "SPIKE_ACTIVE_CLIENT",
+            methods = READ_METHODS + DISPATCH_ACTION + setOf("createSession", "disposeSession"),
+            actionTypes = setOf(
+                "session/activeClientSet",
+                "session/activeClientRemoved",
+                "chat/turnStarted",
+                "chat/turnCancelled",
+                "chat/toolCallComplete",
+                "chat/toolCallConfirmed",
+            ),
+        )
     }
 }

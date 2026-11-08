@@ -44,7 +44,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
-private const val USAGE = "usage: probe [--tunnel <name|id>] [--instance <id>] [--capture <file>] [--watch <seconds>] [--ping-seconds <n>] [--session <title-or-uri>] [--chat <title-or-uri>] [--direct <ws-or-wss-address>] [--census] [--census-sessions <n>] [--census-out <file>]"
+private const val USAGE = "usage: probe [--tunnel <name|id>] [--instance <id>] [--capture <file>] [--watch <seconds>] [--ping-seconds <n>] [--session <title-or-uri>] [--chat <title-or-uri>] [--direct <ws-or-wss-address>] [--census] [--census-sessions <n>] [--census-out <file>] [--spike-active-client <scratch-dir> [--spike-variant echo|hang] [--spike-hold <seconds>]]"
 private const val DEFAULT_PING_SECONDS = 30
 private const val DEFAULT_CENSUS_SESSIONS = 10
 private const val MAX_CENSUS_SESSIONS = 50
@@ -54,6 +54,7 @@ private const val MAX_SESSION_PAGES = 10
 private const val TITLE_WIDTH = 60
 private const val DEFAULT_CHAT_WATCH_SECONDS = 30
 private const val PROBE_CHAT_TURNS = 10L
+private const val DEFAULT_SPIKE_HOLD_SECONDS = 20
 
 internal data class ProbeArgs(
     val tunnel: String? = null,
@@ -69,6 +70,10 @@ internal data class ProbeArgs(
     val census: Boolean = false,
     val censusSessions: Int = DEFAULT_CENSUS_SESSIONS,
     val censusOut: Path? = null,
+    /** Phase 0 of the Hostline x Nexus spec: the folder a throwaway session works in. Sets the spike on; tunnel hosts only. */
+    val spikeDir: Path? = null,
+    val spikeVariant: SpikeVariant = SpikeVariant.ECHO,
+    val spikeHold: Int = DEFAULT_SPIKE_HOLD_SECONDS,
 ) {
     companion object {
         fun parse(args: Array<String>): ProbeArgs {
@@ -88,6 +93,9 @@ internal data class ProbeArgs(
                     "--census" -> result = result.copy(census = true)
                     "--census-sessions" -> result = result.copy(censusSessions = value(flag).toIntOrNull()?.takeIf { it in 1..MAX_CENSUS_SESSIONS } ?: throw IllegalArgumentException("--census-sessions needs a number from 1 to $MAX_CENSUS_SESSIONS\n$USAGE"))
                     "--census-out" -> result = result.copy(censusOut = Paths.get(value(flag)))
+                    "--spike-active-client" -> result = result.copy(spikeDir = Paths.get(value(flag)))
+                    "--spike-variant" -> result = result.copy(spikeVariant = SpikeVariant.entries.firstOrNull { it.name.equals(value(flag), ignoreCase = true) } ?: throw IllegalArgumentException("--spike-variant needs echo or hang\n$USAGE"))
+                    "--spike-hold" -> result = result.copy(spikeHold = value(flag).toIntOrNull()?.takeIf { it in 1..600 } ?: throw IllegalArgumentException("--spike-hold needs a number of seconds from 1 to 600\n$USAGE"))
                     else -> throw IllegalArgumentException("unknown option '$flag'\n$USAGE")
                 }
                 i++
@@ -152,6 +160,7 @@ internal class Probe(private val args: ProbeArgs, private val out: (String) -> U
 
     private suspend fun execute(): Int {
         args.direct?.let { return executeDirect(it) }
+        if (args.spikeDir != null && args.watchSeconds > 0) return fail("--spike-active-client takes no --watch")
         val token = signIn() ?: return 1
         val devTunnels = DevTunnelsClient()
 
@@ -166,6 +175,23 @@ internal class Probe(private val args: ProbeArgs, private val out: (String) -> U
 
         val frames = FrameLog(args.capture, census)
         args.capture?.let { log("info", "recording frames to $it (local only, never commit)") }
+        args.spikeDir?.let { dir ->
+            val spikeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val gateway = TunnelGateway(opener = RecordingOpener(socketOpener(), frames))
+            val spike = ActiveClientSpike(
+                connect = { AhpConnection(gateway.open(target, args.instance).socket, spikeScope, CapabilityPolicy.SPIKE_ACTIVE_CLIENT) },
+                scratchDir = dir,
+                variant = args.spikeVariant,
+                holdSeconds = args.spikeHold,
+                sentMethods = { frames.sentMethods },
+                out = out,
+            )
+            return try {
+                spike.run()
+            } finally {
+                spikeScope.cancel()
+            }
+        }
         val connection = TunnelGateway(opener = RecordingOpener(socketOpener(), frames)).open(target, args.instance)
         val selected = connection.selected
         if (selected != null) {

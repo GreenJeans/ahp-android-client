@@ -210,6 +210,25 @@ class CapabilityPolicyTest {
     }
 
     @Test
+    fun `the Phase 0 spike tier allows only the active-client calls, and no tier the app uses allows them`() {
+        val spike = CapabilityPolicy.SPIKE_ACTIVE_CLIENT
+        (allowed + setOf("createSession", "disposeSession")).forEach { spike.check(it) }
+        setOf("session/activeClientSet", "session/activeClientRemoved", "chat/turnStarted", "chat/turnCancelled", "chat/toolCallComplete", "chat/toolCallConfirmed")
+            .forEach { spike.check("dispatchAction", it) }
+        listOf("authenticate", "createChat", "disposeChat", "invokeChangesetOperation", "resourceWrite", "createTerminal", "completions", "resolveSessionConfig").forEach { method ->
+            assertFailsWith<CapabilityDeniedException>(method) { spike.check(method) }
+        }
+        listOf("terminal/input", "session/isArchivedChanged", "chat/pendingMessageSet", "chat/toolCallResultConfirmed", "session/customizationToggled", "chat/configChanged").forEach { type ->
+            assertFailsWith<CapabilityDeniedException>(type) { spike.check("dispatchAction", type) }
+        }
+        listOf(CapabilityPolicy.READ, CapabilityPolicy.INTERACT, CapabilityPolicy.MANAGE).forEach { tier ->
+            listOf("session/activeClientSet", "session/activeClientRemoved", "chat/toolCallComplete").forEach { type ->
+                assertFailsWith<CapabilityDeniedException>("${tier.name} $type") { tier.check("dispatchAction", type) }
+            }
+        }
+    }
+
+    @Test
     fun `MANAGE denies every other method`() {
         denied.filter { it != "dispatchAction" && it !in manageCommands && it !in manageQueries }.forEach { method ->
             assertFailsWith<CapabilityDeniedException>(method) { CapabilityPolicy.MANAGE.check(method) }
