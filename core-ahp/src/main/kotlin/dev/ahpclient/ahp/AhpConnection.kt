@@ -34,6 +34,7 @@ import com.microsoft.agenthostprotocol.generated.CompletionsParams
 import com.microsoft.agenthostprotocol.generated.CompletionsResult
 import com.microsoft.agenthostprotocol.generated.ResolveSessionConfigParams
 import com.microsoft.agenthostprotocol.generated.ResolveSessionConfigResult
+import com.microsoft.agenthostprotocol.generated.SessionActiveClient
 import com.microsoft.agenthostprotocol.generated.SessionConfigCompletionsParams
 import com.microsoft.agenthostprotocol.generated.SessionConfigCompletionsResult
 import com.microsoft.agenthostprotocol.generated.ResourceReadParams
@@ -278,8 +279,8 @@ class AhpConnection(
      * before anything is sent, unless the tier lists the command. [config] is what the host itself resolved for this agent and
      * folder (see [resolveSessionConfig]), with the person's choices in it; null leaves every setting to the host.
      */
-    suspend fun createSession(uri: String, provider: String?, workingDirectories: List<String>?, config: Map<String, JsonElement>? = null) {
-        val params = CreateSessionParams(channel = uri, provider = provider, workingDirectories = workingDirectories, config = config)
+    suspend fun createSession(uri: String, provider: String?, workingDirectories: List<String>?, config: Map<String, JsonElement>? = null, activeClient: SessionActiveClient? = null) {
+        val params = CreateSessionParams(channel = uri, provider = provider, workingDirectories = workingDirectories, config = config, activeClient = activeClient)
         requestRaw("createSession", json.encodeToJsonElement(CreateSessionParams.serializer(), params).jsonObject)
     }
 

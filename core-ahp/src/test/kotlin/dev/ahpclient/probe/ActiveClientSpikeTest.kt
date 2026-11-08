@@ -29,6 +29,15 @@ class ActiveClientSpikeTest {
     }
 
     @Test
+    fun `the tool a client claims at createSession is the same one activeClientSet carries`() {
+        val claimed = activeClientOf("client-1")
+        assertEquals("client-1", claimed.clientId)
+        assertEquals(listOf(SPIKE_TOOL), claimed.tools.map { it.name })
+        val viaAction = wire(activeClientSetAction("client-1")).getValue("activeClient").jsonObject
+        assertEquals(Ahp.json.encodeToJsonElement(com.microsoft.agenthostprotocol.generated.SessionActiveClient.serializer(), claimed), viaAction)
+    }
+
+    @Test
     fun `activeClientRemoved names the client`() {
         val action = wire(activeClientRemovedAction("client-1"))
         assertEquals("session/activeClientRemoved", action.getValue("type").jsonPrimitive.content)
@@ -54,6 +63,27 @@ class ActiveClientSpikeTest {
         assertEquals(true, result.getValue("success").jsonPrimitive.content.toBoolean())
         val content = result.getValue("content") as JsonArray
         assertEquals("echo:x", content.single().jsonObject.getValue("text").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `both means echo then hang`() {
+        assertEquals(listOf(SpikeVariant.ECHO, SpikeVariant.HANG), parseSpikeVariants("both"))
+        assertEquals(listOf(SpikeVariant.HANG), parseSpikeVariants("HANG"))
+        kotlin.test.assertFailsWith<IllegalArgumentException> { parseSpikeVariants("all") }
+    }
+
+    @Test
+    fun `a folder in a git repository is recognised and one outside is not`() {
+        val root = java.nio.file.Files.createTempDirectory("spike-git-test")
+        try {
+            val inside = java.nio.file.Files.createDirectories(root.resolve("repo/sub"))
+            java.nio.file.Files.createDirectories(root.resolve("repo/.git"))
+            val outside = java.nio.file.Files.createDirectories(root.resolve("plain"))
+            kotlin.test.assertTrue(ActiveClientSpike.insideGitRepository(inside))
+            kotlin.test.assertFalse(ActiveClientSpike.insideGitRepository(outside))
+        } finally {
+            root.toFile().deleteRecursively()
+        }
     }
 
     @Test

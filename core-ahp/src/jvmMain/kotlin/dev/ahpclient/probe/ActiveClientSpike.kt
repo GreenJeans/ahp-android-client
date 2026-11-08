@@ -44,10 +44,28 @@ internal enum class SpikeVariant {
     HANG,
 }
 
+/** `echo`, `hang`, or `both` (echo, then hang, under one sign-in). */
+internal fun parseSpikeVariants(word: String): List<SpikeVariant> = when (word.lowercase()) {
+    "echo" -> listOf(SpikeVariant.ECHO)
+    "hang" -> listOf(SpikeVariant.HANG)
+    "both" -> listOf(SpikeVariant.ECHO, SpikeVariant.HANG)
+    else -> throw IllegalArgumentException("--spike-variant needs echo, hang or both")
+}
+
+internal enum class SpikeClaim {
+    /** Publish the tool with `session/activeClientSet` after the session exists: what a phone attaching to a running session does. */
+    SET,
+
+    /** Publish the tool inside `createSession { activeClient }`: the protocol's way to claim the role when the client makes the session. */
+    CREATE,
+}
+
 internal const val SPIKE_TOOL = "phone_echo"
 internal const val SPIKE_ECHO_TEXT = "phase0-ping"
 private const val SESSION_SCHEME = "ahp-session:/"
-private const val READY_TIMEOUT_MS = 60_000L
+
+// The host holds a new session in `creating` until the first message (Hostline spec.md, 2026-10-24, item 4), so this only looks.
+private const val READY_TIMEOUT_MS = 5_000L
 private const val ECHO_TIMEOUT_MS = 15_000L
 private const val TURN_TIMEOUT_MS = 150_000L
 private const val FINAL_TEXT_WIDTH = 300
@@ -73,6 +91,7 @@ internal class ActiveClientSpike(
     private val connect: suspend () -> AhpConnection,
     private val scratchDir: Path,
     private val variant: SpikeVariant,
+    private val claim: SpikeClaim,
     private val holdSeconds: Int,
     private val sentMethods: () -> List<String>,
     private val out: (String) -> Unit,
@@ -94,6 +113,9 @@ internal class ActiveClientSpike(
     private var confirmedOwn = false
     private val callStatus = LinkedHashMap<String, String>()
     private val ownCalls = mutableSetOf<String>()
+
+    /** Whether the host sent this client's tool a call, whatever became of it. */
+    val receivedOwnCall: Boolean get() = ownCalls.isNotEmpty()
     private val actionCounts = TreeMap<String, Int>()
     private val flagged = mutableSetOf<String>()
 
@@ -125,19 +147,28 @@ internal class ActiveClientSpike(
         Files.createDirectories(scratchDir)
         val uri = SESSION_SCHEME + randomUuid()
         sessionUri = uri
-        ahp.createSession(uri, provider, listOf(hostFileUri(scratchDir.toAbsolutePath())))
-        log("PASS", "createSession accepted: $uri (provider $provider, folder $scratchDir)")
+        ahp.createSession(
+            uri,
+            provider,
+            listOf(hostFileUri(scratchDir.toAbsolutePath())),
+            activeClient = if (claim == SpikeClaim.CREATE) activeClientOf(ownClientId) else null,
+        )
+        activeClientSent = claim == SpikeClaim.CREATE
+        log("PASS", "createSession accepted: $uri (provider $provider, claim ${claim.name.lowercase()}, folder $scratchDir)")
 
         session = (ahp.subscribe(uri).snapshot?.state as? SnapshotState.Session)?.value ?: return fail("the session snapshot holds no session state")
-        if (!pump(READY_TIMEOUT_MS) { session?.lifecycle?.rawValue == "ready" }) return fail("the session did not reach ready (lifecycle ${session?.lifecycle?.rawValue})")
-        log("PASS", "session ready; activeClients before: ${describeClients(session!!.activeClients)}")
+        val ready = pump(READY_TIMEOUT_MS) { session?.lifecycle?.rawValue == "ready" }
+        log("FIND", "lifecycle after ${READY_TIMEOUT_MS / 1000}s with no message sent: ${session?.lifecycle?.rawValue}${if (ready) "" else " (expected: the host waits for the first message)"}")
+        log("info", "activeClients before any claim by message: ${describeClients(session!!.activeClients)}")
 
-        dispatch(uri, activeClientSetAction(ownClientId))
-        activeClientSent = true
-        if (!pump(ECHO_TIMEOUT_MS) { activeEcho != null }) return fail("no echo of session/activeClientSet within ${ECHO_TIMEOUT_MS / 1000}s")
-        if (activeEcho != "accepted") return fail("session/activeClientSet was $activeEcho")
+        if (claim == SpikeClaim.SET) {
+            dispatch(uri, activeClientSetAction(ownClientId))
+            activeClientSent = true
+            if (!pump(ECHO_TIMEOUT_MS) { activeEcho != null }) return fail("no echo of session/activeClientSet within ${ECHO_TIMEOUT_MS / 1000}s")
+            if (activeEcho != "accepted") return fail("session/activeClientSet was $activeEcho")
+        }
         val listed = session!!.activeClients.any { it.clientId == ownClientId }
-        log(if (listed) "PASS" else "FAIL", "activeClientSet accepted; activeClients now: ${describeClients(session!!.activeClients)}")
+        log(if (listed) "PASS" else "FAIL", "this client is ${if (listed) "" else "NOT "}an active client; activeClients now: ${describeClients(session!!.activeClients)}")
         if (!listed) return 1
 
         val chatChannel = session!!.defaultChat ?: session!!.chats.firstOrNull()?.resource ?: return fail("the session lists no chat")
@@ -159,7 +190,7 @@ internal class ActiveClientSpike(
         val finalText = lastMarkdown()
         log("info", "agent's last reply: ${finalText?.take(FINAL_TEXT_WIDTH) ?: "(none)"}")
         val roundTrip = own != null && callStatus[own] == "completed"
-        val used = finalText?.contains(SPIKE_ECHO_TEXT) == true
+        val used = finalText?.contains("echo:$SPIKE_ECHO_TEXT") == true
         log(if (roundTrip) "PASS" else "FAIL", "client tool round trip: own call ${own ?: "never seen"} ended ${own?.let(callStatus::get) ?: "-"}")
         log(if (used) "PASS" else "WARN", "agent reply ${if (used) "contains" else "does not contain"} the echoed text")
         return if (roundTrip) 0 else 1
@@ -315,6 +346,11 @@ internal class ActiveClientSpike(
 
     private fun describeClients(clients: List<SessionActiveClient>): String =
         if (clients.isEmpty()) "none" else clients.joinToString { "${it.displayName ?: "?"} (${it.clientId.take(8)}) tools=[${it.tools.joinToString { t -> t.name }}]" }
+
+    companion object {
+        /** True when [dir] or a parent holds a `.git` entry: the host then offers worktree isolation and makes a branch there. */
+        fun insideGitRepository(dir: Path): Boolean = generateSequence(dir.toAbsolutePath().normalize()) { it.parent }.any { Files.exists(it.resolve(".git")) }
+    }
 }
 
 private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -338,28 +374,23 @@ private fun action(type: String, fields: kotlinx.serialization.json.JsonObjectBu
     return decoded
 }
 
-internal fun activeClientSetAction(clientId: String): StateAction = action("session/activeClientSet") {
+private fun activeClientJson(clientId: String): JsonObject = buildJsonObject {
+    put("clientId", clientId)
+    put("displayName", "Hostline Phase 0 spike")
     put(
-        "activeClient",
-        buildJsonObject {
-            put("clientId", clientId)
-            put("displayName", "Hostline Phase 0 spike")
-            put(
-                "tools",
-                buildJsonArray {
-                    add(
+        "tools",
+        buildJsonArray {
+            add(
+                buildJsonObject {
+                    put("name", SPIKE_TOOL)
+                    put("title", "Phone echo")
+                    put("description", "Phase 0 spike. Returns the text it was given, prefixed with \"echo:\".")
+                    put(
+                        "inputSchema",
                         buildJsonObject {
-                            put("name", SPIKE_TOOL)
-                            put("title", "Phone echo")
-                            put("description", "Phase 0 spike. Returns the text it was given, prefixed with \"echo:\".")
-                            put(
-                                "inputSchema",
-                                buildJsonObject {
-                                    put("type", "object")
-                                    put("properties", buildJsonObject { put("text", buildJsonObject { put("type", "string") }) })
-                                    put("required", buildJsonArray { add(JsonPrimitive("text")) })
-                                },
-                            )
+                            put("type", "object")
+                            put("properties", buildJsonObject { put("text", buildJsonObject { put("type", "string") }) })
+                            put("required", buildJsonArray { add(JsonPrimitive("text")) })
                         },
                     )
                 },
@@ -367,6 +398,10 @@ internal fun activeClientSetAction(clientId: String): StateAction = action("sess
         },
     )
 }
+
+internal fun activeClientOf(clientId: String): SessionActiveClient = Ahp.json.decodeFromJsonElement(SessionActiveClient.serializer(), activeClientJson(clientId))
+
+internal fun activeClientSetAction(clientId: String): StateAction = action("session/activeClientSet") { put("activeClient", activeClientJson(clientId)) }
 
 internal fun activeClientRemovedAction(clientId: String): StateAction = action("session/activeClientRemoved") { put("clientId", clientId) }
 
