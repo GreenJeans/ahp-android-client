@@ -92,6 +92,7 @@ internal class ActiveClientSpike(
     private val scratchDir: Path,
     private val variant: SpikeVariant,
     private val claim: SpikeClaim,
+    private val modelId: String?,
     private val holdSeconds: Int,
     private val sentMethods: () -> List<String>,
     private val out: (String) -> Unit,
@@ -143,6 +144,13 @@ internal class ActiveClientSpike(
         val providers = root?.agents?.map { it.provider }.orEmpty()
         log("info", "agents offered: ${providers.joinToString().ifEmpty { "none" }}")
         val provider = providers.firstOrNull { it == "copilot" } ?: providers.firstOrNull() ?: return fail("the host offers no agent")
+        val offered = root?.agents?.firstOrNull { it.provider == provider }?.models.orEmpty()
+        if (modelId != null) {
+            val model = offered.firstOrNull { it.id == modelId } ?: return fail("the host does not offer model '$modelId' for $provider; it offers ${offered.take(8).joinToString { it.id }}")
+            log("info", "model $modelId, context ${model.maxContextWindow ?: "not advertised"}")
+        } else {
+            log("WARN", "no model named: the host picks its own, and a default with a small context fails with 'No response was returned' (see --spike-model)")
+        }
 
         Files.createDirectories(scratchDir)
         val uri = SESSION_SCHEME + randomUuid()
@@ -177,7 +185,7 @@ internal class ActiveClientSpike(
 
         val tid = randomUuid()
         turnId = tid
-        dispatch(chatChannel, startTurnAction(tid, PROMPT, Instant.now().toString()))
+        dispatch(chatChannel, startTurnAction(tid, PROMPT, Instant.now().toString(), modelId))
         log("info", "turn $tid started; waiting for the agent to call $SPIKE_TOOL (up to ${TURN_TIMEOUT_MS / 1000}s)")
         pump(TURN_TIMEOUT_MS) { turnEnded || hung }
 
@@ -192,6 +200,9 @@ internal class ActiveClientSpike(
         val roundTrip = own != null && callStatus[own] == "completed"
         val used = finalText?.contains("echo:$SPIKE_ECHO_TEXT") == true
         log(if (roundTrip) "PASS" else "FAIL", "client tool round trip: own call ${own ?: "never seen"} ended ${own?.let(callStatus::get) ?: "-"}")
+        if (!roundTrip && actionCounts.containsKey("chat/error")) {
+            log("HINT", "the turn errored before any tool call. Check the host log (agenthost.log) for compaction_static_context_blocked: the model's context cannot hold the session's tool list; use --spike-model with a larger one")
+        }
         log(if (used) "PASS" else "WARN", "agent reply ${if (used) "contains" else "does not contain"} the echoed text")
         return if (roundTrip) 0 else 1
     }
@@ -405,10 +416,17 @@ internal fun activeClientSetAction(clientId: String): StateAction = action("sess
 
 internal fun activeClientRemovedAction(clientId: String): StateAction = action("session/activeClientRemoved") { put("clientId", clientId) }
 
-internal fun startTurnAction(turnId: String, text: String, startedAt: String): StateAction = action("chat/turnStarted") {
+internal fun startTurnAction(turnId: String, text: String, startedAt: String, modelId: String? = null): StateAction = action("chat/turnStarted") {
     put("turnId", turnId)
     put("startedAt", startedAt)
-    put("message", buildJsonObject { put("text", text); put("origin", buildJsonObject { put("kind", "user") }) })
+    put(
+        "message",
+        buildJsonObject {
+            put("text", text)
+            put("origin", buildJsonObject { put("kind", "user") })
+            if (modelId != null) put("model", buildJsonObject { put("id", modelId) })
+        },
+    )
 }
 
 internal fun toolCallCompleteAction(turnId: String, toolCallId: String, text: String): StateAction = action("chat/toolCallComplete") {

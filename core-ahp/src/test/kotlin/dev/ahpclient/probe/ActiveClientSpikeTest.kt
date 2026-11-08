@@ -55,6 +55,14 @@ class ActiveClientSpikeTest {
     }
 
     @Test
+    fun `a named model rides in the message and none is added when not named`() {
+        val named = wire(startTurnAction("t1", "hello", "2026-11-08T16:00:00Z", "claude-sonnet-5.5")).getValue("message").jsonObject
+        assertEquals("claude-sonnet-5.5", named.getValue("model").jsonObject.getValue("id").jsonPrimitive.content)
+        val unnamed = wire(startTurnAction("t1", "hello", "2026-11-08T16:00:00Z")).getValue("message").jsonObject
+        assertEquals(null, unnamed["model"])
+    }
+
+    @Test
     fun `the tool result is a success with one text block`() {
         val action = wire(toolCallCompleteAction("t1", "call-1", "echo:x"))
         assertEquals("chat/toolCallComplete", action.getValue("type").jsonPrimitive.content)

@@ -44,7 +44,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
-private const val USAGE = "usage: probe [--tunnel <name|id>] [--instance <id>] [--capture <file>] [--watch <seconds>] [--ping-seconds <n>] [--session <title-or-uri>] [--chat <title-or-uri>] [--direct <ws-or-wss-address>] [--census] [--census-sessions <n>] [--census-out <file>] [--spike-active-client <scratch-dir> [--spike-variant echo|hang|both] [--spike-claim set|create] [--spike-hold <seconds>]]"
+private const val USAGE = "usage: probe [--tunnel <name|id>] [--instance <id>] [--capture <file>] [--watch <seconds>] [--ping-seconds <n>] [--session <title-or-uri>] [--chat <title-or-uri>] [--direct <ws-or-wss-address>] [--census] [--census-sessions <n>] [--census-out <file>] [--spike-active-client <scratch-dir> [--spike-variant echo|hang|both] [--spike-claim set|create] [--spike-model <id|none>] [--spike-hold <seconds>]]"
 private const val DEFAULT_PING_SECONDS = 30
 private const val DEFAULT_CENSUS_SESSIONS = 10
 private const val MAX_CENSUS_SESSIONS = 50
@@ -55,6 +55,7 @@ private const val TITLE_WIDTH = 60
 private const val DEFAULT_CHAT_WATCH_SECONDS = 30
 private const val PROBE_CHAT_TURNS = 10L
 private const val DEFAULT_SPIKE_HOLD_SECONDS = 20
+private const val DEFAULT_SPIKE_MODEL = "claude-sonnet-5.5"
 
 internal data class ProbeArgs(
     val tunnel: String? = null,
@@ -74,6 +75,8 @@ internal data class ProbeArgs(
     val spikeDir: Path? = null,
     val spikeVariants: List<SpikeVariant> = listOf(SpikeVariant.ECHO),
     val spikeClaim: SpikeClaim = SpikeClaim.SET,
+    /** A model id the host offers. The host's own default can have a context too small for the tools it loads, which ends the turn with no response. */
+    val spikeModel: String? = DEFAULT_SPIKE_MODEL,
     val spikeHold: Int = DEFAULT_SPIKE_HOLD_SECONDS,
 ) {
     companion object {
@@ -97,6 +100,7 @@ internal data class ProbeArgs(
                     "--spike-active-client" -> result = result.copy(spikeDir = Paths.get(value(flag)))
                     "--spike-variant" -> result = result.copy(spikeVariants = parseSpikeVariants(value(flag)))
                     "--spike-claim" -> result = result.copy(spikeClaim = SpikeClaim.entries.firstOrNull { it.name.equals(value(flag), ignoreCase = true) } ?: throw IllegalArgumentException("--spike-claim needs set or create\n$USAGE"))
+                    "--spike-model" -> result = result.copy(spikeModel = value(flag).takeIf { it.isNotBlank() && it != "none" })
                     "--spike-hold" -> result = result.copy(spikeHold = value(flag).toIntOrNull()?.takeIf { it in 1..600 } ?: throw IllegalArgumentException("--spike-hold needs a number of seconds from 1 to 600\n$USAGE"))
                     else -> throw IllegalArgumentException("unknown option '$flag'\n$USAGE")
                 }
@@ -191,6 +195,7 @@ internal class Probe(private val args: ProbeArgs, private val out: (String) -> U
                         scratchDir = dir,
                         variant = variant,
                         claim = args.spikeClaim,
+                        modelId = args.spikeModel,
                         holdSeconds = args.spikeHold,
                         sentMethods = { frames.sentMethods },
                         out = out,
