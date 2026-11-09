@@ -9,6 +9,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -33,9 +36,11 @@ class ClientToolHostTest {
     private fun host(vararg tools: ClientTool) = ClientToolHost(me, "Hostline", tools.toList())
 
     /** A chat whose active turn holds the given tool-call states (JSON objects for a response part's `toolCall`). */
-    private fun chat(vararg calls: String): ChatState = Ahp.json.decodeFromString(
+    private fun chat(vararg calls: String): ChatState = chatAt("ahp-chat:/c", *calls)
+
+    private fun chatAt(resource: String, vararg calls: String): ChatState = Ahp.json.decodeFromString(
         ChatState.serializer(),
-        """{"resource":"ahp-chat:/c","title":"","status":8,"modifiedAt":"2026-11-08T17:00:00.000Z","turns":[],
+        """{"resource":"$resource","title":"","status":8,"modifiedAt":"2026-11-08T17:00:00.000Z","turns":[],
           "activeTurn":{"id":"turn-1","startedAt":"2026-11-08T17:00:00.000Z","message":{"text":"hi","origin":{"kind":"user"}},
           "responseParts":[${calls.joinToString(",") { """{"kind":"toolCall","toolCall":$it}""" }}]}}""",
     )
@@ -200,5 +205,107 @@ class ClientToolHostTest {
         h.react(chat(pending("a"))) { sent += it }
         h.react(chat(pending("a"), pending("b"))) { sent += it }
         assertEquals(listOf("a", "b"), sent.map { wire(it).getValue("toolCallId").jsonPrimitive.content })
+    }
+
+    private fun idsOf(sent: List<StateAction>) = sent.map { wire(it).getValue("toolCallId").jsonPrimitive.content }
+
+    @Test
+    fun `the same call id in two chats is two calls`() = runTest {
+        val sent = mutableListOf<StateAction>()
+        val h = host(echoTool())
+        h.react(chatAt("ahp-chat:/one", pending("a"))) { sent += it }
+        h.react(chatAt("ahp-chat:/two", pending("a"))) { sent += it }
+        h.react(chatAt("ahp-chat:/two", pending("a"))) { sent += it }
+        assertEquals(2, sent.size)
+    }
+
+    @Test
+    fun `a result whose send fails is sent again on the next state, and the tool does not run again`() = runTest {
+        val seen = mutableListOf<JsonObject>()
+        val h = host(echoTool(seen = seen))
+        val state = chat(running("b"))
+        var down = true
+        val sent = mutableListOf<StateAction>()
+        val send: suspend (StateAction) -> Unit = {
+            if (down) throw IllegalStateException("connection lost")
+            sent += it
+        }
+        h.react(state, send)
+        assertEquals(emptyList(), sent)
+        assertEquals(1, seen.size)
+        down = false
+        h.react(state, send)
+        assertEquals(listOf("b"), idsOf(sent))
+        assertEquals(1, seen.size, "the stored result went out; the tool did not run a second time")
+        h.react(state, send)
+        assertEquals(1, sent.size, "and once sent it is not sent again")
+    }
+
+    @Test
+    fun `a confirmation whose send fails is sent again on the next state`() = runTest {
+        val h = host(echoTool())
+        val state = chat(pending("a"))
+        var down = true
+        val sent = mutableListOf<StateAction>()
+        val send: suspend (StateAction) -> Unit = {
+            if (down) throw IllegalStateException("connection lost")
+            sent += it
+        }
+        h.react(state, send)
+        down = false
+        h.react(state, send)
+        h.react(state, send)
+        assertEquals(listOf("a"), idsOf(sent))
+    }
+
+    @Test
+    fun `a tool cancelled part way has no result yet and runs again on the next state`() = runTest {
+        var runs = 0
+        val h = host(ClientTool("phone_echo", "t", "d", stringArguments("text"), true) { if (++runs == 1) throw CancellationException("stop") else ClientToolResult.Success("ok") })
+        val state = chat(running("b"))
+        val sent = mutableListOf<StateAction>()
+        assertFailsWith<CancellationException> { h.react(state) { sent += it } }
+        h.react(state) { sent += it }
+        assertEquals(2, runs)
+        assertEquals(listOf("b"), idsOf(sent))
+    }
+
+    @Test
+    fun `a tool that waits for the person holds up its own chat and no other`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val slow = ClientTool("phone_slow", "t", "d", stringArguments("text"), true) {
+            release.await()
+            ClientToolResult.Success("decided")
+        }
+        val h = host(slow, echoTool())
+        val sent = mutableListOf<Pair<String, String>>()
+        launch { h.react(chatAt("ahp-chat:/a", running("s", name = "phone_slow"))) { sent += "a" to idsOf(listOf(it)).single() } }
+        launch { h.react(chatAt("ahp-chat:/b", running("e"))) { sent += "b" to idsOf(listOf(it)).single() } }
+        runCurrent()
+        assertEquals(listOf("b" to "e"), sent, "the other chat was answered while the first waits")
+        release.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("b" to "e", "a" to "s"), sent)
+    }
+
+    @Test
+    fun `a call two collectors see at the same time runs once and is answered once`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        var runs = 0
+        val slow = ClientTool("phone_echo", "t", "d", stringArguments("text"), true) {
+            runs++
+            release.await()
+            ClientToolResult.Success("x")
+        }
+        val h = host(slow)
+        val state = chat(running("b"))
+        val sent = mutableListOf<StateAction>()
+        launch { h.react(state) { sent += it } }
+        launch { h.react(state) { sent += it } }
+        runCurrent()
+        release.complete(Unit)
+        runCurrent()
+        assertEquals(1, runs)
+        assertEquals(1, sent.size)
     }
 }

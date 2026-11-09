@@ -11,6 +11,7 @@ import com.microsoft.agenthostprotocol.generated.ToolCallContributorClient
 import com.microsoft.agenthostprotocol.generated.ToolCallStatePendingConfirmation
 import com.microsoft.agenthostprotocol.generated.ToolCallStateRunning
 import com.microsoft.agenthostprotocol.generated.ToolInput
+import dev.ahpclient.platform.Synchronized
 import dev.ahpclient.state.ChatActions
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
@@ -64,8 +65,9 @@ data class OwnCall(val turnId: String, val toolCallId: String, val toolName: Str
 
 /**
  * Publishes a set of tools and answers the agent's calls to them. Feed it every state of a chat of the session with [react]; it sends
- * back at most one confirmation and one result per call, however often the same state arrives. Not thread-safe: call [react] from one
- * coroutine at a time (a collector of the chat's state).
+ * back at most one confirmation and one result per call, however often the same state arrives. It may be called from several coroutines
+ * at once (one collector per chat): a tool that waits for the person delays only the chat it was called in, and a call both collectors
+ * see runs once. A send that fails (the connection dropped) is tried again on the chat's next state, and a tool is never run twice for it.
  *
  * A call is this client's only when the host tags it with this client's id AND names a tool this host publishes. Another client's tool
  * of the same name, an MCP tool, a server tool and a call with no tag are never answered and never confirmed.
@@ -76,12 +78,48 @@ class ClientToolHost(
     tools: List<ClientTool>,
 ) {
     private val byName: Map<String, ClientTool> = tools.associateBy { it.name }
-    private val confirmed = HashSet<String>()
-    private val answered = HashSet<String>()
+    private val calls = HashMap<String, Progress>()
+
+    /** Where one call is: nothing is held across a tool run except its own flag, so a slow tool blocks nothing else. */
+    private class Progress {
+        var confirming = false
+        var confirmed = false
+        var running = false
+        var done = false
+
+        /** The result, once computed and until it has been sent, so a failed send is repeated without running the tool again. */
+        var result: StateAction? = null
+    }
 
     init {
         require(byName.size == tools.size) { "tool names must be unique" }
         require(tools.all { NAME.matches(it.name) }) { "a tool name must be 1-64 letters, digits, underscores or dashes" }
+    }
+
+    @Synchronized
+    private fun claim(key: String, phase: OwnCall.Phase): Boolean {
+        val p = calls.getOrPut(key) { Progress() }
+        return when (phase) {
+            OwnCall.Phase.CONFIRMATION -> if (p.confirming || p.confirmed) false else { p.confirming = true; true }
+            OwnCall.Phase.RUNNING -> if (p.running || p.done) false else { p.running = true; true }
+        }
+    }
+
+    @Synchronized
+    private fun release(key: String, phase: OwnCall.Phase, sent: Boolean) {
+        val p = calls[key] ?: return
+        when (phase) {
+            OwnCall.Phase.CONFIRMATION -> { p.confirming = false; p.confirmed = sent }
+            OwnCall.Phase.RUNNING -> { p.running = false; p.done = sent; if (sent) p.result = null }
+        }
+    }
+
+    @Synchronized
+    private fun computed(key: String): StateAction? = calls[key]?.result
+
+    @Synchronized
+    private fun keep(key: String, action: StateAction) {
+        calls.getValue(key).result = action
     }
 
     /** The active-client entry that offers the tools. */
@@ -108,12 +146,26 @@ class ClientToolHost(
     }
 
     /** Confirms and runs what [chat] holds for this client, sending each action through [send]. */
-    suspend fun react(chat: ChatState, send: (StateAction) -> Unit) {
+    suspend fun react(chat: ChatState, send: suspend (StateAction) -> Unit) {
         for (call in callsNeedingMe(chat)) {
             val tool = byName.getValue(call.toolName)
-            when (call.phase) {
-                OwnCall.Phase.CONFIRMATION -> if (tool.confirmsItself && confirmed.add(call.toolCallId)) send(ChatActions.approveTool(call.turnId, call.toolCallId))
-                OwnCall.Phase.RUNNING -> if (answered.add(call.toolCallId)) send(completeAction(call, run(tool, call.input)))
+            if (call.phase == OwnCall.Phase.CONFIRMATION && !tool.confirmsItself) continue
+            val key = "${chat.resource}\u0000${call.toolCallId}"
+            if (!claim(key, call.phase)) continue
+            var sent = false
+            try {
+                val action = when (call.phase) {
+                    OwnCall.Phase.CONFIRMATION -> ChatActions.approveTool(call.turnId, call.toolCallId)
+                    OwnCall.Phase.RUNNING -> computed(key) ?: completeAction(call, run(tool, call.input)).also { keep(key, it) }
+                }
+                send(action)
+                sent = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The send failed: the call is left as it was, so the chat's next state tries it again.
+            } finally {
+                release(key, call.phase, sent)
             }
         }
     }
