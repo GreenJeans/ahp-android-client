@@ -26,9 +26,7 @@ import kotlinx.coroutines.withContext
  * accepting something weaker. No cryptographic key is bound to the approval: the check proves a person is present, and
  * nothing else vouches for what the host then does.
  */
-class BiometricApprovalGate : ApprovalGate {
-    private val screens = AttachedStack<FragmentActivity>()
-
+class BiometricApprovalGate(val screens: AttachedStack<FragmentActivity> = AttachedStack()) : ApprovalGate {
     /** Call when the activity is on screen. The newest one is the one the prompt is shown over. */
     fun attach(activity: FragmentActivity) = screens.attach(activity)
 
