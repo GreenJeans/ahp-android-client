@@ -65,6 +65,17 @@ class CapabilityPolicy private constructor(
     /** True when this tier can create or remove sessions and chats. */
     val canManage: Boolean get() = MANAGE_COMMANDS.all { it in methods }
 
+    /**
+     * This tier plus the three actions a client needs to offer tools to a session (Nexus integration spec, M14): publish them with
+     * `session/activeClientSet`, withdraw them with `session/activeClientRemoved`, and answer a call with `chat/toolCallComplete`. Only a
+     * tier that can already dispatch gets them, and only the app's Nexus edition asks for this; READ, INTERACT and MANAGE themselves
+     * still refuse all three, which [CapabilityPolicyTest] holds.
+     */
+    fun withProviding(): CapabilityPolicy {
+        check(canDispatch) { "a tier that cannot dispatch actions cannot provide tools" }
+        return CapabilityPolicy(name = "$name+PROVIDE", methods = methods, actionTypes = actionTypes + PROVIDE_ACTIONS)
+    }
+
     companion object {
         const val DISPATCH_ACTION = "dispatchAction"
 
@@ -158,6 +169,9 @@ class CapabilityPolicy private constructor(
             methods = READ_METHODS + DISPATCH_ACTION + COMPOSER_QUERIES + MANAGE_COMMANDS + MANAGE_QUERIES,
             actionTypes = INTERACT_ACTIONS + MANAGE_ACTIONS,
         )
+
+        /** What offering tools to a session adds to a tier that can dispatch (see [withProviding]). */
+        val PROVIDE_ACTIONS = setOf("session/activeClientSet", "session/activeClientRemoved", "chat/toolCallComplete")
 
         /**
          * Phase 0 spike only (nexus `docs/proposals/2026-11-08-hostline-nexus-integration-spec.md`, section 6.1): lets the JVM probe
