@@ -13,6 +13,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -124,6 +125,30 @@ class PhoneDecisionTest {
         }
         assertFailsWith<PhoneDecisionException> { PhoneDecision.timestamp(-1) }
         assertFailsWith<PhoneDecisionException> { PhoneDecision.timestamp(253_402_300_800_000L) }
+    }
+
+    @Test
+    fun `parseTimestamp reads back what timestamp writes, and nothing else`() {
+        for (ms in listOf(0L, 1L, 999L, 86_399_999L, 951_782_400_000L, 951_868_800_000L, 4_107_542_400_000L, 1_762_624_212_345L, 253_402_300_799_999L)) {
+            assertEquals(ms, PhoneDecision.parseTimestamp(PhoneDecision.timestamp(ms)), "epoch $ms")
+        }
+        var ms = 7L
+        while (ms <= 253_402_300_799_999L) {
+            assertEquals(ms, PhoneDecision.parseTimestamp(PhoneDecision.timestamp(ms)), "epoch $ms")
+            ms += 12_670_115_039L
+        }
+        assertEquals(1_762_624_212_000L, PhoneDecision.parseTimestamp("2025-11-08T17:50:12Z"), "no fraction")
+        assertEquals(1_762_624_212_500L, PhoneDecision.parseTimestamp("2025-11-08T17:50:12.5Z"), "a tenth of a second")
+        assertEquals(1_762_624_212_120L, PhoneDecision.parseTimestamp("2025-11-08T17:50:12.12Z"))
+        assertEquals(951_782_400_000L, PhoneDecision.parseTimestamp("2000-02-29T00:00:00.000Z"), "2000 was a leap year")
+        for (bad in listOf(
+            "", "tomorrow", "2025-11-08", "2025-11-08T17:50:12", "2025-11-08T17:50:12z", "2025-11-08 17:50:12Z", "2025-11-08T17:50:12+00:00",
+            "2025-11-08T17:50:12.1234Z", "2025-11-08T17:50:12.Z", "2025-02-29T00:00:00.000Z", "2100-02-29T00:00:00.000Z", "2025-02-30T00:00:00.000Z",
+            "2025-04-31T00:00:00.000Z", "2025-13-01T00:00:00.000Z", "2025-00-10T00:00:00.000Z", "2025-11-00T00:00:00.000Z", "2025-11-08T24:00:00.000Z",
+            "2025-11-08T17:60:00.000Z", "2025-11-08T17:50:60.000Z", "1969-12-31T23:59:59.999Z", "0000-01-01T00:00:00.000Z", "2025-11-08T17:50:12.000Z ",
+        )) {
+            assertNull(PhoneDecision.parseTimestamp(bad), "'$bad'")
+        }
     }
 
     private val hex64 = "ab".repeat(32)

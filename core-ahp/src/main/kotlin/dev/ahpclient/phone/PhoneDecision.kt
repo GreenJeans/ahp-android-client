@@ -107,6 +107,30 @@ object PhoneDecision {
         return "${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}T${pad(hour, 2)}:${pad(minute, 2)}:${pad(second, 2)}.${pad(milli, 3)}Z"
     }
 
+    /** The inverse of [timestamp]: epoch milliseconds from `YYYY-MM-DDTHH:mm:ss(.S to .SSS)Z`, or null for anything else, including a date that does not exist. */
+    fun parseTimestamp(text: String): Long? {
+        if (!TIMESTAMP.matches(text)) return null
+        val year = text.substring(0, 4).toLong()
+        val month = text.substring(5, 7).toLong()
+        val day = text.substring(8, 10).toLong()
+        val hour = text.substring(11, 13).toLong()
+        val minute = text.substring(14, 16).toLong()
+        val second = text.substring(17, 19).toLong()
+        val fraction = if (text.length > 20) text.substring(20, text.length - 1).padEnd(3, '0') else "000"
+        if (month !in 1..12 || day !in 1..31 || hour > 23 || minute > 59 || second > 59) return null
+        // Days since 1970-01-01 from a civil date (H. Hinnant's algorithm, the inverse of the one in [timestamp]).
+        val y = if (month <= 2) year - 1 else year
+        val era = y.floorDiv(400)
+        val yoe = y - era * 400
+        val mp = if (month > 2) month - 3 else month + 9
+        val doy = (153 * mp + 2) / 5 + day - 1
+        val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        val days = era * 146_097 + doe - 719_468
+        val epoch = days * DAY_MS + hour * 3_600_000 + minute * 60_000 + second * 1_000 + fraction.toLong()
+        // A day that does not exist (31 February) rolls over into the next month, so it no longer reads back as the same text.
+        return if (epoch in 0..MAX_EPOCH_MILLIS && timestamp(epoch) == "${text.substring(0, 19)}.${fraction}Z") epoch else null
+    }
+
     /**
      * The string as JavaScript's `JSON.stringify` writes it: `"` and `\` escaped; backspace, form feed, newline, return and tab as `\b \f \n \r \t`;
      * any other character below U+0020 as lowercase `\u00xx`; a lone surrogate as lowercase `\udxxx`. Everything else is left as it is, including `/`,
