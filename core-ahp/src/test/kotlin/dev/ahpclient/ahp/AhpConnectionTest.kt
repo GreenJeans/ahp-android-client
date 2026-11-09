@@ -210,6 +210,26 @@ class AhpConnectionTest {
     }
 
     @Test
+    fun `a tier that provides tools sends the three only on its channels, and nothing leaves for any other`() = runTest {
+        val socket = FakeSocket()
+        val on = mutableSetOf("ahp-session:/a", "ahp-chat:/a")
+        val connection = connection(socket, policy = CapabilityPolicy.INTERACT.withProviding { on })
+        val complete = stateAction("""{"type":"chat/toolCallComplete","turnId":"t","toolCallId":"c","result":{"success":true,"pastTenseMessage":"Done","content":[{"type":"text","text":"ok"}]}}""")
+        val withdraw = stateAction("""{"type":"session/activeClientRemoved","clientId":"x"}""")
+
+        connection.dispatchAction("ahp-chat:/a", complete, clientSeq = 1)
+        connection.dispatchAction("ahp-session:/a", withdraw, clientSeq = 2)
+        assertEquals(2, socket.sent.size)
+
+        for (channel in listOf("ahp-chat:/b", "ahp-session:/b")) {
+            assertFailsWith<CapabilityDeniedException>(channel) { connection.dispatchAction(channel, complete, clientSeq = 3) }
+        }
+        on.remove("ahp-chat:/a")
+        assertFailsWith<CapabilityDeniedException> { connection.dispatchAction("ahp-chat:/a", complete, clientSeq = 4) }
+        assertEquals(2, socket.sent.size, "the refused ones sent nothing")
+    }
+
+    @Test
     fun `MANAGE sends each management command as a request with the params the protocol defines`() = runTest {
         val socket = FakeSocket { method, id, _ -> if (method in CapabilityPolicy.MANAGE_COMMANDS) result(id, "null") else null }
         val connection = connection(socket, policy = CapabilityPolicy.MANAGE)

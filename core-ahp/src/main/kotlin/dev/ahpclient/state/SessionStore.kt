@@ -42,9 +42,16 @@ class SessionStore internal constructor(val uri: String) {
     private val early = ArrayList<ActionEnvelope>()
     private var lastApplied = -1L
 
-    @Volatile
-    internal var needsSubscribe = true
-        private set
+    private val _needsSubscribe = MutableStateFlow(true)
+
+    internal var needsSubscribe: Boolean
+        get() = _needsSubscribe.value
+        private set(value) {
+            _needsSubscribe.value = value
+        }
+
+    /** [needsSubscribe] as a flow: true until a snapshot arrives, and again after a drop, while what [state] shows may be old. */
+    internal val subscribeNeeded: StateFlow<Boolean> = _needsSubscribe.asStateFlow()
 
     /** Counts openers (list screen, detail screen); the host connection drops the subscription at zero. */
     internal var openers = 0

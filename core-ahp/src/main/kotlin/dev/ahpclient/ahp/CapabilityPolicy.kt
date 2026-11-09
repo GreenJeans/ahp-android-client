@@ -16,18 +16,27 @@ class CapabilityDeniedException(val method: String, val actionType: String?) :
  * any bytes leave the device.
  *
  * Never allowed in any tier without a new decision (see the spec's Design Notes): `authenticate`, `resource*` methods
- * other than `resourceRead`, `terminal/input`, `session/activeClientSet`, MCP start/stop and customization toggles.
+ * other than `resourceRead`, `terminal/input`, MCP start/stop and customization toggles. The three actions that offer tools to a
+ * session (`session/activeClientSet`, `session/activeClientRemoved`, `chat/toolCallComplete`) are allowed only through [withProviding], and then only on the channels it is given.
  */
 class CapabilityPolicy private constructor(
     val name: String,
     private val methods: Set<String>,
     private val actionTypes: Set<String>,
+    /** Where the three [PROVIDE_ACTIONS] may go, read at every send; null when this tier does not name channels (every tier but a [withProviding] one). */
+    private val providingChannels: (() -> Set<String>)? = null,
 ) {
-    /** @throws CapabilityDeniedException when [method] (or, for `dispatchAction`, [actionType]) is not allowed. */
-    fun check(method: String, actionType: String? = null) {
+    /**
+     * @param channel where a `dispatchAction` is going. Only a tier made by [withProviding] looks at it, and only for [PROVIDE_ACTIONS].
+     * @throws CapabilityDeniedException when [method] (or, for `dispatchAction`, [actionType]) is not allowed.
+     */
+    fun check(method: String, actionType: String? = null, channel: String? = null) {
         if (method !in methods) throw CapabilityDeniedException(method, actionType)
         if (method == DISPATCH_ACTION && (actionType == null || actionType !in actionTypes)) {
             throw CapabilityDeniedException(method, actionType)
+        }
+        if (method == DISPATCH_ACTION && actionType in PROVIDE_ACTIONS && providingChannels != null) {
+            if (channel == null || channel !in providingChannels.invoke()) throw CapabilityDeniedException(method, actionType)
         }
     }
 
@@ -67,13 +76,14 @@ class CapabilityPolicy private constructor(
 
     /**
      * This tier plus the three actions a client needs to offer tools to a session (Nexus integration spec, M14): publish them with
-     * `session/activeClientSet`, withdraw them with `session/activeClientRemoved`, and answer a call with `chat/toolCallComplete`. Only a
-     * tier that can already dispatch gets them, and only the app's Nexus edition asks for this; READ, INTERACT and MANAGE themselves
-     * still refuse all three, which [CapabilityPolicyTest] holds.
+     * `session/activeClientSet`, withdraw them with `session/activeClientRemoved`, and answer a call with `chat/toolCallComplete`.
+     * Only a tier that can already dispatch gets them, and each of the three is allowed only on a channel in [channels], read at every
+     * send, so the permission follows the sessions the person turned it on for (AC2) and ends the moment one is taken out. READ,
+     * INTERACT and MANAGE themselves still refuse all three, which [CapabilityPolicyTest] holds.
      */
-    fun withProviding(): CapabilityPolicy {
+    fun withProviding(channels: () -> Set<String>): CapabilityPolicy {
         check(canDispatch) { "a tier that cannot dispatch actions cannot provide tools" }
-        return CapabilityPolicy(name = "$name+PROVIDE", methods = methods, actionTypes = actionTypes + PROVIDE_ACTIONS)
+        return CapabilityPolicy(name = "$name+PROVIDE", methods = methods, actionTypes = actionTypes + PROVIDE_ACTIONS, providingChannels = channels)
     }
 
     companion object {

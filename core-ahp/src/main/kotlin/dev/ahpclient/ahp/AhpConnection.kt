@@ -395,7 +395,7 @@ class AhpConnection(
     fun dispatchAction(channel: String, action: StateAction, clientSeq: Long) {
         val encoded = encodeAction(action)
         val type = (encoded?.get("type") as? JsonPrimitive)?.contentOrNull
-        policy.check(CapabilityPolicy.DISPATCH_ACTION, type)
+        policy.check(CapabilityPolicy.DISPATCH_ACTION, type, channel)
         // An action that cannot be written out cannot be checked, so it is refused rather than sent.
         policy.checkContent(type, encoded ?: throw CapabilityDeniedException(CapabilityPolicy.DISPATCH_ACTION, type))
         closedBy.get()?.let { throw it }

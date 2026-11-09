@@ -11,6 +11,7 @@ import dev.ahpclient.ahp.AhpException
 import dev.ahpclient.ahp.ChatSubscription
 import dev.ahpclient.ahp.ROOT_CHANNEL
 import dev.ahpclient.ahp.ServerNotification
+import dev.ahpclient.clienttools.ProvidedTools
 import dev.ahpclient.security.SessionListCache
 import dev.ahpclient.tunnel.DevTunnelsException
 import dev.ahpclient.tunnel.UpgradeRejectedException
@@ -144,11 +145,13 @@ class HostSession(
     private val scope: CoroutineScope,
     private val clientInfo: Implementation,
     private val backoff: Backoff = Backoff(),
-    private val clientId: String = randomUuid(),
+    internal val clientId: String = randomUuid(),
     private val network: StateFlow<NetworkState> = NetworkState.ALWAYS_AVAILABLE,
     cache: SessionListCache? = null,
     cacheKey: String? = null,
     private val note: (String) -> Unit = {},
+    /** The phone's tools, offered to the sessions the person chose. Null (the default) offers none: this host then never sends a provide action. */
+    private val provided: ProvidedTools? = null,
 ) : ManagementCommands {
     val root = RootStore()
 
@@ -229,6 +232,7 @@ class HostSession(
     private var current: AhpConnection? = null
     private var lastSeq = 0L
     private var job: Job? = null
+    private var providersJob: Job? = null
 
     /** Whether the chats and channels are let go of (see [park]). Set at once; the work that follows reads it again under [subscribeLock]. */
     @Volatile
@@ -242,12 +246,15 @@ class HostSession(
         // Launched first, so a list from disk is in place before the first connection can take its first step.
         cacheJob = cacheTarget?.let { target -> scope.launch { seedFromCache(target); saveWhenChanged(target) } }
         job = scope.launch { supervise() }
+        providersJob = provided?.let { tools -> scope.launch { HostToolProviders(this@HostSession, tools).run() } }
     }
 
     @Synchronized
     fun stop() {
         job?.cancel()
         job = null
+        providersJob?.cancel()
+        providersJob = null
         cacheJob?.cancel()
         cacheJob = null
         current?.close()
