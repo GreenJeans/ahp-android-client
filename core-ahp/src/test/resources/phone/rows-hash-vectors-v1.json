@@ -1,0 +1,57 @@
+{
+  "note": "Cross-language vectors for hashRows (mcp-servers/ado-gap/src/gates/store.ts): the SHA-256 of JSON.stringify of [[id, summary, detail ?? '', source ?? ''], ...]. The Android client must reproduce every rowsHash from its rows. Generated with Node; test-gates-phone.mjs keeps them true. Characters that are invisible or that an editor may change are written as \\u escapes, which parse to the same strings.",
+  "vectors": [
+    {
+      "name": "plain ascii",
+      "rows": [{ "id": "1", "summary": "plain" }],
+      "rowsHash": "583b6d0f543cdecc9701b37d553d1a61aaf615489a6ef043eaa2c98e2c7f66c6"
+    },
+    {
+      "name": "quote, backslash and slash",
+      "rows": [{ "id": "q", "summary": "say \"hi\" \\ done / ok" }],
+      "rowsHash": "09134e1f7b7d3a32b9bd06260daeb9988fce7193cbaf9d6be160b66f6eba09bb"
+    },
+    {
+      "name": "the five short escapes",
+      "rows": [{ "id": "e", "summary": "tab\there\nnewline\rcr\bback\fform" }],
+      "rowsHash": "75c0675f38d97e48c5718a5278d027191925b49f0e8cbba8cddcfed3c6d6868d"
+    },
+    {
+      "name": "other control characters become lowercase u00xx, DEL is left alone",
+      "rows": [{ "id": "c", "summary": "a\u0001b\u001fc\u007fd\u0000e" }],
+      "rowsHash": "301f7235777b04efb311a9af73953414c3454edd6cc7e56ca16e7ae39a3aeff2"
+    },
+    {
+      "name": "non-ASCII and astral characters are left as they are",
+      "rows": [{ "id": "u", "summary": "p/\u00fcn\u00ef \u2713 \u65e5\u672c\u8a9e \ud83d\ude80 \ud83d\ude00" }],
+      "rowsHash": "26804a2b5e64cf93dfb4efaad4f9b3bdb369b067b2a170cf8995e48b00eb5014"
+    },
+    {
+      "name": "lone surrogates are escaped in lowercase",
+      "rows": [{ "id": "s", "summary": "lone \ud800 high and \udc00 low, then \ud83d" }],
+      "rowsHash": "893ee38bdf7edd26f1c36cefefb2e5e6237dfc54484e706c61b738b4296b3c67"
+    },
+    {
+      "name": "U+2028 and U+2029 are left alone",
+      "rows": [{ "id": "l", "summary": "line\u2028sep\u2029para" }],
+      "rowsHash": "4fa8d14cce92e77f40191de48dd230eca122e647b99bd687d34aef5ec72e14f4"
+    },
+    {
+      "name": "detail and source: set, empty and absent hash the same way as empty",
+      "rows": [
+        { "id": "a", "summary": "s", "detail": "d\nd", "source": "bot" },
+        { "id": "b", "summary": "s", "detail": "", "source": "" },
+        { "id": "c", "summary": "s" }
+      ],
+      "rowsHash": "1b8575c49493acfcf2bdcff30f78153c5498f6a3e1d33ccbc2c6dbeb782f5653"
+    },
+    {
+      "name": "row order matters",
+      "rows": [
+        { "id": "2", "summary": "second" },
+        { "id": "1", "summary": "first" }
+      ],
+      "rowsHash": "25f78b48360364ad5f903e57e9818fd6a987aa2529de8513fd67ab809ac03ba7"
+    }
+  ]
+}

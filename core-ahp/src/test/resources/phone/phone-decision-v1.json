@@ -1,0 +1,48 @@
+{
+  "note": "Cross-language fixture for the signed phone decision (spec 2026-11-08-hostline-nexus-integration-spec.md, 5.1). The Kotlin phone must reproduce rowsHash from rows, signedText from the payload, and verify signature under publicKey. The key is a throwaway; its private half was discarded.",
+  "version": "nexus-phone-decision/v1",
+  "rows": [
+    {
+      "id": "1",
+      "summary": "Guard null user",
+      "source": "bot"
+    },
+    {
+      "id": "2",
+      "summary": "Rename \"helper\" → helper2",
+      "detail": "line1\nline2\ttab \\ backslash ünï ✓ 😀 / slash",
+      "source": "human"
+    },
+    {
+      "id": "r_3",
+      "summary": "Third row, no detail"
+    }
+  ],
+  "rowsHash": "002d311ebb62176b2b4a3437d6c65442f8438ee88a6e5282fafdba89c8bce058",
+  "payload": {
+    "gateId": "g-0123456789abcdef",
+    "challenge": "401761748fa3ee45e9f2a633499e5b43216f38fb36aabff76b94cfe8866af23f",
+    "rowsHash": "002d311ebb62176b2b4a3437d6c65442f8438ee88a6e5282fafdba89c8bce058",
+    "decidedAt": "2026-11-08T17:50:12.345Z",
+    "decisions": [
+      {
+        "rowId": "1",
+        "action": "apply"
+      },
+      {
+        "rowId": "2",
+        "action": "edit",
+        "note": "use ünï ✓\nsecond line"
+      },
+      {
+        "rowId": "r_3",
+        "action": "skip"
+      }
+    ]
+  },
+  "signedText": "nexus-phone-decision/v1\ngate g-0123456789abcdef\nchallenge 401761748fa3ee45e9f2a633499e5b43216f38fb36aabff76b94cfe8866af23f\nrows 002d311ebb62176b2b4a3437d6c65442f8438ee88a6e5282fafdba89c8bce058\nat 2026-11-08T17:50:12.345Z\n1\tapply\t\n2\tedit\tdXNlIMO8bsOvIOKckwpzZWNvbmQgbGluZQ\nr_3\tskip\t\n",
+  "signedTextSha256": "38f711a243ee41b4900880b90d9ce749b2f67fa36acbfd9ec4aa054fa10b4ce3",
+  "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE/eJToVW/5uZSAOWcnFnQ+6ooz9M5Psh0vlmEfc5Z7BuUMrFUARQEbZHzhfw6n8j+CQx22PCsvdnleTcGUUXZkQ==",
+  "keyId": "22312bda66e0463fb9ddc4d620db04c5",
+  "signature": "MEUCIQDDJD74T+DRBJPTry3LLnJmnon5S9R1HMfkIwNA0M49LgIgFDXZ7OlafYfq9CubGz/mZRRS7ncetopy63ZathPuTjE="
+}
