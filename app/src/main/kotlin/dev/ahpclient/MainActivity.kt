@@ -80,6 +80,7 @@ class MainActivity : FragmentActivity() {
                 sessionRequests = sessionRequests,
                 quickReplyProvider = container.quickReplyProvider,
                 githubBuild = BuildConfig.GITHUB_BUILD,
+                phoneTools = container.phoneTools,
             )
         }
     }

@@ -20,20 +20,30 @@ import dev.ahpclient.app.StoreBillingGateway
 import dev.ahpclient.app.WatchdogDecision
 import dev.ahpclient.auth.GitHubDeviceAuth
 import dev.ahpclient.billing.PlayBillingDriver
+import dev.ahpclient.clienttools.DecisionInbox
+import dev.ahpclient.clienttools.PhonePresence
+import dev.ahpclient.clienttools.PhoneTools
+import dev.ahpclient.clienttools.PhoneToolsController
+import dev.ahpclient.clienttools.ProvidedTools
 import dev.ahpclient.data.PrefsDirectHostStore
 import dev.ahpclient.data.PrefsEntitlementSettings
 import dev.ahpclient.data.PrefsFinishedWatch
 import dev.ahpclient.data.PrefsInteractionSettings
 import dev.ahpclient.data.PrefsLastHostStore
+import dev.ahpclient.data.PrefsPresenceStore
 import dev.ahpclient.data.dataStoreFor
 import dev.ahpclient.data.UiSettings
 import dev.ahpclient.data.PrefsMonitorSettings
 import dev.ahpclient.monitor.AndroidMonitorService
 import dev.ahpclient.monitor.AndroidNetworkMonitor
 import dev.ahpclient.monitor.MonitorWatchdog
+import dev.ahpclient.monitor.NotificationDecisionNotice
 import dev.ahpclient.monitor.NotificationFinishedSink
 import dev.ahpclient.monitor.NotificationInputNeededSink
 import dev.ahpclient.monitor.NotificationMonitorProblemSink
+import dev.ahpclient.monitor.NotificationPhoneNotifier
+import dev.ahpclient.phone.DeviceKeyStatus
+import dev.ahpclient.phone.PhoneDecider
 import dev.ahpclient.security.AndroidSessionListCache
 import dev.ahpclient.security.AndroidTokenVault
 import dev.ahpclient.security.DataStoreBlobStore
@@ -43,6 +53,7 @@ import dev.ahpclient.security.FileBlobStore
 import dev.ahpclient.security.KeystoreSecureBox
 import dev.ahpclient.security.BiometricApprovalGate
 import dev.ahpclient.tunnel.DemoSocketOpener
+import dev.ahpclient.security.KeystoreDeviceSigner
 import java.io.File
 import dev.ahpclient.state.ConnState
 import dev.ahpclient.state.DirectHostConnector
@@ -118,6 +129,39 @@ class AppContainer(context: Context) {
     /** The phone's own prompt in front of every tool approval. Attached to the activity while it is on screen. */
     val approvalGate = BiometricApprovalGate()
 
+    /** The phone's Nexus decision key. Its prompts are shown over the same activity stack as the approval prompt, so neither is shown over an app that is not on screen. */
+    private val deviceSigner by lazy { KeystoreDeviceSigner(approvalGate.screens) }
+
+    /** Where the person says they are (at their desk, away, do not disturb), saved across restarts. */
+    private val presence by lazy { PhonePresence(PrefsPresenceStore(prefs)) }
+
+    private val phoneNotifier by lazy { NotificationPhoneNotifier(appContext) }
+
+    private val decisionNotices by lazy { NotificationDecisionNotice(appContext) }
+
+    /**
+     * What the app shows of the phone's tools: the presence setting, the inbox the decision card reads (a notice is posted while a gate waits,
+     * and taken away when it is decided, dismissed or runs out), and the decision key.
+     */
+    val phoneTools: PhoneToolsController by lazy {
+        PhoneToolsController(presence, DecisionInbox(onWaiting = decisionNotices::post, onDone = decisionNotices::clear), deviceSigner)
+    }
+
+    /**
+     * The tools offered to the sessions the person picked on one host: a new set per session, so each has its own notification count. [consent] is
+     * the host's own, so what is picked on one host is never offered to another.
+     */
+    internal fun providedTools(consent: InteractionConsent) = ProvidedTools(consent.providingSessions, "Hostline") {
+        PhoneTools(
+            presence = presence,
+            notifier = phoneNotifier,
+            prompter = phoneTools.inbox,
+            decider = PhoneDecider(deviceSigner),
+            // A gate is refused before the person is shown it, when there is no key that could sign it.
+            canSign = { deviceSigner.status() == DeviceKeyStatus.READY },
+        ).tools()
+    }
+
     /**
      * Pro entitlement state. Debug builds default to unlocked (`defaultUnlocked = true`) and allow toggling between Free and Pro in
      * Settings for testing; release builds default to locked (`false`) and read `pro_unlocked` from disk. The GitHub flavor is
@@ -171,6 +215,7 @@ class AppContainer(context: Context) {
                     TunnelHostConnector(devTunnels, gateway, tunnel, accessToken, policy = interaction::policy), appScope, clientInfo,
                     network = network.state, cache = sessionList, cacheKey = tunnel.tunnelId,
                     note = { if (debuggable) Log.i(CONN_TAG, it) },
+                    provided = providedTools(interaction),
                 ).also { if (debuggable) logConnection(it) }
             },
             scope = appScope,
@@ -190,6 +235,7 @@ class AppContainer(context: Context) {
                     DirectHostConnector(directOpener, host, token, policy = consent::policy), appScope, clientInfo,
                     network = network.state, cache = sessionList, cacheKey = host.id,
                     note = { if (debuggable) Log.i(CONN_TAG, it) },
+                    provided = providedTools(consent),
                 ).also { if (debuggable) logConnection(it) }
             },
             // Each direct host is allowed (or not) to act on its own; a new one starts with neither, whatever is allowed for the tunnel hosts.
@@ -354,6 +400,8 @@ class AppContainer(context: Context) {
         if (started.compareAndSet(false, true)) {
             controller.start()
             monitor.start()
+            // Where the person last said they were; until it is read they are at their desk, which sends nothing to the phone.
+            appScope.launch { presence.load() }
             if (!debuggable && !githubBuild) {
                 // Reconcile any existing, newly completed, or refunded Google Play Pro purchase on cold start.
                 // Skipped in the GitHub flavor: Pro is included there and there is no Play purchase to reconcile.
