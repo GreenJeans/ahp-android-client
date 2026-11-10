@@ -77,6 +77,8 @@ class PhoneTools(
     private val nowMillis: () -> Long = ::currentTimeMillis,
     private val isSessionLink: (String) -> Boolean = { SESSION_LINK.matches(it) },
     private val limiter: NotifyLimiter = NotifyLimiter(NOTIFY_MAX, NOTIFY_WINDOW_MS, nowMillis),
+    /** Whether this phone has a decision key that can sign now. With none, a gate is refused before the person is asked to decide something that cannot be signed. */
+    private val canSign: () -> Boolean = { true },
 ) {
     // All three are tools the person agreed to by turning Provide tools on, none reads a sensor (spec 5.3), so the host's confirmation is answered here.
     fun tools(): List<ClientTool> = listOf(presenceTool(), notifyTool(), decisionTool())
@@ -174,6 +176,7 @@ class PhoneTools(
         val now = nowMillis()
         val expires = request.expiresAtEpochMillis ?: return ClientToolResult.Failure("expiresAt is missing")
         if (now >= expires) return ClientToolResult.Failure(refusal(Refusal.EXPIRED))
+        if (!canSign()) return ClientToolResult.Failure("This phone has no usable decision key, so nothing was shown. Pair it again in the app's settings (no_key).")
 
         val asked = withTimeoutOrNull(minOf(DECISION_TIMEOUT_MS, expires - now)) { Asked(prompter.ask(request)) }
             ?: return status("timeout", "The user did not decide in time")
@@ -280,7 +283,7 @@ class PhoneTools(
          * (the bidirectional marks and overrides) are removed, a tab becomes a space, newlines are kept only if [keepNewlines], and it is cut to [max]
          * characters without splitting a surrogate pair. No markup is interpreted anywhere it is shown.
          */
-        internal fun plain(text: String, max: Int, keepNewlines: Boolean): String {
+        fun plain(text: String, max: Int, keepNewlines: Boolean): String {
             val out = StringBuilder()
             for (c in text) {
                 when {

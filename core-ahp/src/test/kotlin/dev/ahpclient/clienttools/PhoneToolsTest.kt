@@ -308,6 +308,18 @@ class PhoneToolsTest {
     }
 
     @Test
+    fun `a gate is refused before it is shown when this phone has no key that can sign`() = runTest {
+        val t = PhoneTools(
+            presence = { presence }, notifier = shade, prompter = screen,
+            decider = PhoneDecider(signer, nowMillis = { clock }), nowMillis = { clock }, canSign = { false },
+        ).tools().associateBy { it.name }
+
+        assertTrue(failure(run("phone_request_decision", request(), t)).contains("no_key"))
+        assertEquals(0, screen.calls)
+        assertNull(signer.signedMessage)
+    }
+
+    @Test
     fun `dismissing the screen or cancelling the device check is a no and signs nothing`() = runTest {
         screen.choices = null
         assertEquals("declined", json(run("phone_request_decision", request())).getValue("status").jsonPrimitive.content)
