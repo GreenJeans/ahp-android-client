@@ -78,14 +78,17 @@ import dev.ahpclient.platform.parseInstant
 import dev.ahpclient.platform.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -198,6 +201,13 @@ class AppController(
 
     /** Whether the user has also allowed this app to look after sessions (mark read, archive, start and remove). Only ever on while [interactionAllowed] is. */
     val managementAllowed: StateFlow<Boolean> = ActiveFlag({ activeConsent.managementAllowed.value }, _state.map { consentOf(it).managementAllowed })
+
+    /** Whether the user has also allowed this app to offer the phone's own tools to sessions, on the host that is connected. Only ever on while [interactionAllowed] is, and it offers nothing until a session is picked. */
+    val providingAllowed: StateFlow<Boolean> = ActiveFlag({ activeConsent.providingAllowed.value }, _state.map { consentOf(it).providingAllowed })
+
+    /** The sessions the person picked for the phone's tools, on the host that is connected: it follows a switch of host. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val providingSessions: Flow<Set<String>> = _state.flatMapLatest { consentOf(it).providingSessions.wanted }
 
     /** What the permissions on the Settings screen apply to: the connected direct host's name, or null for the tunnel hosts. */
     val consentScope: String? get() = ((_state.value as? AppState.Connected)?.host as? HostRef.Direct)?.host?.name
@@ -375,6 +385,8 @@ class AppController(
         val at = _state.value
         val consent = consentOf(at)
         val saved = consent.set(on)
+        // Turning it off un-picked every session; the tools are withdrawn before the connection that carries them is dropped.
+        if (!on) awaitWithdrawn()
         // Reconnect only when the permission really changed: a turn-on that could not be saved changed nothing.
         if (consent.allowed.value == on) restartIfStillConnected(at)
         return saved
@@ -410,6 +422,41 @@ class AppController(
     }
 
     /**
+     * Allows or forbids this app to offer the phone's own tools to the sessions the person picks (see [setSessionProviding]), and reconnects the
+     * live session so the new tier applies now. Turning it off first lets the tools be withdrawn from the sessions that had them. Refused, with
+     * nothing changed, unless the app may already act for the user.
+     *
+     * @return true when the choice was saved. Turning it off takes effect either way.
+     */
+    suspend fun setProviding(on: Boolean): Boolean {
+        if (on && !pro.unlocked.value) return false
+        val at = _state.value
+        val consent = consentOf(at)
+        val saved = consent.setProviding(on)
+        if (!on) awaitWithdrawn()
+        if (consent.providingAllowed.value == on) restartIfStillConnected(at)
+        return saved
+    }
+
+    /**
+     * Picks or un-picks one session of the connected host for the phone's tools. Un-picking always works and the tools are withdrawn at once;
+     * picking is refused unless [providingAllowed] is on. No reconnect is needed: the tier already carries the provide actions, and the policy
+     * lets them through only on the sessions picked.
+     *
+     * @return true when the session is now in the state asked for.
+     */
+    fun setSessionProviding(sessionUri: String, on: Boolean): Boolean = activeConsent.setSessionProviding(sessionUri, on)
+
+    /**
+     * Gives tools that were just un-picked a moment to be withdrawn, so a reconnect that follows does not cut the connection before they go.
+     * Bounded: a host that does not answer is not waited for (it drops a client that is gone by itself, about 30 s later).
+     */
+    private suspend fun awaitWithdrawn() {
+        val consents = listOf(interaction) + platformSynchronized(directConsents) { directConsents.values.toList() }
+        withTimeoutOrNull(WITHDRAW_WAIT_MS) { consents.forEach { it.providingSessions.awaitIdle() } }
+    }
+
+    /**
      * Grants or revokes the Pro entitlement. When revoked (on == false), active write/management permissions are turned off,
      * any extra background hosts in [connectedHosts] are disconnected so at most one host stays connected, and the remaining
      * session reconnects on the read-only tier. The user's saved choices are kept, so when Pro comes back the permissions they
@@ -427,6 +474,8 @@ class AppController(
             interaction.revokeEntitlement()
             val directs = platformSynchronized(directConsents) { directConsents.values.toList() }
             directs.forEach { it.revokeEntitlement() }
+            // Revoking un-picked every session: the tools are withdrawn before the hosts are dropped or reconnected.
+            awaitWithdrawn()
             keepOnlyFocusedHost()
             if (hadWrite) {
                 allLiveSessions().forEach { it.restart() }
@@ -1852,5 +1901,8 @@ class AppController(
         /** No channel address this app opens is longer than this. */
         const val MAX_CHANNEL_URI = 512
         const val MAX_ANNOTATION_TEXT = 4_000
+
+        /** How long un-picked tools get to be withdrawn before the connection that carries them is dropped. The offer itself gives a withdrawal 2 s. */
+        const val WITHDRAW_WAIT_MS = 3_000L
     }
 }

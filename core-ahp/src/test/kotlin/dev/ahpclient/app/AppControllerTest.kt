@@ -7,6 +7,11 @@ import dev.ahpclient.auth.GitHubToken
 import dev.ahpclient.auth.Secret
 import dev.ahpclient.ahp.error
 import dev.ahpclient.ahp.result
+import dev.ahpclient.ahp.CapabilityPolicy
+import dev.ahpclient.clienttools.ClientTool
+import dev.ahpclient.clienttools.ClientToolResult
+import dev.ahpclient.clienttools.ProvidedTools
+import dev.ahpclient.clienttools.stringArguments
 import dev.ahpclient.security.BlobStore
 import dev.ahpclient.security.FakeBox
 import dev.ahpclient.security.FakeStore
@@ -48,6 +53,7 @@ import dev.ahpclient.state.HostConnector
 import dev.ahpclient.state.HostScript
 import dev.ahpclient.state.HostSession
 import dev.ahpclient.state.ScriptedConnector
+import dev.ahpclient.state.SESSION_A
 import dev.ahpclient.state.SESSION_C
 import dev.ahpclient.state.TERMINAL_A
 import dev.ahpclient.state.TERMINAL_REAL
@@ -84,6 +90,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.advanceTimeBy
@@ -196,6 +203,8 @@ class AppControllerTest {
         connectDelayMs: Long = 0,
         /** Where the sessions keep the host list between runs; the controller wipes it at sign-out. Each session reads and writes it under its own host. */
         sessionCache: SessionListCache? = null,
+        /** The phone's tools, offered to the sessions the person picks; built from the consent's own sessions, as the app does. */
+        provided: ProvidedTools? = null,
         block: suspend Rig.() -> Unit,
     ) = MockWebServer().use { server ->
         server.start()
@@ -216,7 +225,7 @@ class AppControllerTest {
                 scripted.policy = interaction.policy()
                 scripted.connect(clientId, seq, scope)
             }
-            HostSession(connector, backgroundScope, clientInfo, Backoff(), clientId = "client-${tunnel.tunnelId}", cache = sessionCache, cacheKey = tunnel.tunnelId).also {
+            HostSession(connector, backgroundScope, clientInfo, Backoff(), clientId = "client-${tunnel.tunnelId}", cache = sessionCache, cacheKey = tunnel.tunnelId, provided = provided).also {
                 created += it
                 rig?.onCreate()
             }
@@ -2837,6 +2846,222 @@ class AppControllerTest {
     private fun Rig.requests(method: String) = connectors.single().sockets.flatMap { it.sent }
         .filter { it["method"]?.jsonPrimitive?.content == method }
         .map { it["params"]!!.jsonObject }
+
+    // --- offering the phone's tools -----------------------------------------------------------------------------------
+
+    private fun phoneEcho() = ClientTool("phone_echo", "Phone echo", "Returns the text.", stringArguments("text"), confirmsItself = true) { ClientToolResult.Success("ok") }
+
+    /** Acting for the user and offering the phone's tools both saved as yes, so the first connection already carries the provide tier. */
+    private fun providingRig(): Pair<InteractionConsent, ProvidedTools> {
+        val consent = InteractionConsent(FakeInteractionSettings(saved = true), providingSettings = FakeInteractionSettings(saved = true))
+        return consent to ProvidedTools(consent.providingSessions, "Hostline") { listOf(phoneEcho()) }
+    }
+
+    /** A host that echoes every action as this client's and records, in order, the channel and type of each. */
+    private fun recordingScript(received: MutableList<Pair<String, String>>): () -> HostScript {
+        var seq = SNAPSHOT_SEQ + 1
+        return {
+            HostScript(
+                onDispatch = { params ->
+                    received += params["channel"]!!.jsonPrimitive.content to params["action"]!!.jsonObject["type"]!!.jsonPrimitive.content
+                    echoOf(params, seq++, clientId = "client-test-tunnel-1")
+                },
+            )
+        }
+    }
+
+    private fun TestScope.settleProviding() = repeat(8) {
+        advanceTimeBy(250)
+        runCurrent()
+    }
+
+    /** The action types one connection was sent, in order. */
+    private fun dispatchedOn(socket: dev.ahpclient.ahp.FakeSocket): List<String> = socket.sent
+        .filter { it["method"]?.jsonPrimitive?.content == "dispatchAction" }
+        .map { it["params"]!!.jsonObject["action"]!!.jsonObject["type"]!!.jsonPrimitive.content }
+
+    private val offered = "session/activeClientSet"
+    private val withdrawn = "session/activeClientRemoved"
+
+    @Test
+    fun `offering the phone's tools is its own switch, refused until acting for the user is on, and reconnects under its own tier`() = runTest {
+        withRig {
+            val session = connectToFirstHost().session
+            assertFalse(controller.providingAllowed.value)
+            assertFalse(controller.setProviding(true), "refused while the app may not act for the user at all")
+            assertFalse(controller.providingAllowed.value)
+            assertEquals(1, connectors.single().sockets.size, "a refused change reconnects nothing")
+
+            assertTrue(controller.setInteraction(true))
+            session.canInteract.first { it }
+            assertSame(CapabilityPolicy.INTERACT, interaction.policy(), "acting alone is the interact tier, with no provide action in it")
+
+            assertTrue(controller.setProviding(true))
+            assertTrue(controller.providingAllowed.value)
+            assertEquals("INTERACT+PROVIDE", interaction.policy().name)
+            runCurrent()
+            session.connection.first { it == ConnState.Online }
+            assertEquals(3, connectors.single().sockets.size, "one connection for each tier change")
+        }
+    }
+
+    @Test
+    fun `a session cannot be picked while the switch is off, and the controller says so`() = runTest {
+        val (consent, provided) = providingRig()
+        withRig(interaction = consent, provided = provided) {
+            connectToFirstHost()
+            assertTrue(controller.setProviding(false))
+            runCurrent()
+
+            assertFalse(controller.setSessionProviding(SESSION_A, true))
+            assertEquals(emptySet(), controller.providingSessions.first())
+        }
+    }
+
+    @Test
+    fun `a session picked for the phone's tools is offered them on the live connection, and nothing is offered before`() = runTest {
+        val received = mutableListOf<Pair<String, String>>()
+        val (consent, provided) = providingRig()
+        withRig(script = recordingScript(received), interaction = consent, provided = provided) {
+            connectToFirstHost()
+            settleProviding()
+            assertTrue(controller.providingAllowed.value, "the saved yes gives the first connection the tier")
+            assertEquals(emptyList(), received, "nothing is offered until a session is picked")
+
+            assertTrue(controller.setSessionProviding(SESSION_A, true))
+            settleProviding()
+
+            assertEquals(listOf(SESSION_A to offered), received)
+            assertEquals(setOf(SESSION_A), controller.providingSessions.first())
+            assertEquals(1, connectors.single().sockets.size, "picking a session reconnects nothing")
+        }
+    }
+
+    @Test
+    fun `un-picking a session withdraws its tools at once, without a reconnect, and picking it again offers them again`() = runTest {
+        val received = mutableListOf<Pair<String, String>>()
+        val (consent, provided) = providingRig()
+        withRig(script = recordingScript(received), interaction = consent, provided = provided) {
+            connectToFirstHost()
+            controller.setSessionProviding(SESSION_A, true)
+            settleProviding()
+
+            assertTrue(controller.setSessionProviding(SESSION_A, false))
+            settleProviding()
+            assertEquals(listOf(SESSION_A to offered, SESSION_A to withdrawn), received)
+            assertEquals(emptySet(), consent.providingSessions.channels(), "the policy lets nothing through for it any more")
+
+            controller.setSessionProviding(SESSION_A, true)
+            settleProviding()
+            assertEquals(listOf(SESSION_A to offered, SESSION_A to withdrawn, SESSION_A to offered), received)
+            assertEquals(1, connectors.single().sockets.size)
+        }
+    }
+
+    @Test
+    fun `turning the switch off withdraws the tools on the connection that offered them, before that connection is dropped`() = runTest {
+        val received = mutableListOf<Pair<String, String>>()
+        val (consent, provided) = providingRig()
+        withRig(script = recordingScript(received), interaction = consent, provided = provided) {
+            val session = connectToFirstHost().session
+            controller.setSessionProviding(SESSION_A, true)
+            settleProviding()
+
+            assertTrue(controller.setProviding(false))
+            runCurrent()
+            session.connection.first { it == ConnState.Online }
+
+            assertEquals(listOf(SESSION_A to offered, SESSION_A to withdrawn), received)
+            val sockets = connectors.single().sockets
+            assertEquals(2, sockets.size, "the tier changed, so the connection was remade")
+            assertEquals(listOf(offered, withdrawn), dispatchedOn(sockets.first()), "the withdrawal went out on the first connection, not the second")
+            assertEquals(emptyList(), dispatchedOn(sockets.last()))
+            assertSame(CapabilityPolicy.INTERACT, interaction.policy())
+            assertEquals(emptySet(), controller.providingSessions.first())
+        }
+    }
+
+    @Test
+    fun `turning acting for the user off withdraws the tools before the connection is dropped, and the saved choice goes with it`() = runTest {
+        val received = mutableListOf<Pair<String, String>>()
+        val (consent, provided) = providingRig()
+        withRig(script = recordingScript(received), interaction = consent, provided = provided) {
+            val session = connectToFirstHost().session
+            controller.setSessionProviding(SESSION_A, true)
+            settleProviding()
+
+            assertTrue(controller.setInteraction(false))
+            runCurrent()
+            session.connection.first { it == ConnState.Online }
+
+            assertEquals(listOf(offered, withdrawn), dispatchedOn(connectors.single().sockets.first()))
+            assertFalse(controller.providingAllowed.value)
+            assertSame(CapabilityPolicy.READ, interaction.policy())
+            assertEquals(emptyList(), dispatchedOn(connectors.single().sockets.last()), "the new, read-only connection offers nothing")
+        }
+    }
+
+    @Test
+    fun `losing Pro withdraws the tools before the hosts are dropped`() = runTest {
+        val received = mutableListOf<Pair<String, String>>()
+        val (consent, provided) = providingRig()
+        withRig(script = recordingScript(received), interaction = consent, provided = provided) {
+            connectToFirstHost()
+            controller.setSessionProviding(SESSION_A, true)
+            settleProviding()
+
+            controller.setProUnlocked(false)
+            runCurrent()
+
+            assertEquals(listOf(offered, withdrawn), dispatchedOn(connectors.single().sockets.first()))
+            assertFalse(controller.providingAllowed.value)
+            assertEquals(emptySet(), consent.providingSessions.wanted.value)
+        }
+    }
+
+    @Test
+    fun `signing out leaves no session picked and the switch off`() = runTest {
+        val received = mutableListOf<Pair<String, String>>()
+        val (consent, provided) = providingRig()
+        withRig(script = recordingScript(received), interaction = consent, provided = provided) {
+            connectToFirstHost()
+            controller.setSessionProviding(SESSION_A, true)
+            settleProviding()
+
+            controller.signOut()
+            await { it is AppState.SignedOut }
+            runCurrent()
+
+            assertFalse(controller.providingAllowed.value)
+            assertEquals(emptySet(), consent.providingSessions.wanted.value)
+            assertEquals(emptySet(), consent.providingSessions.channels())
+        }
+    }
+
+    @Test
+    fun `a host that does not answer the withdrawal does not hold the switch for more than a few seconds`() = runTest {
+        // Echoes the offer, then goes silent: the withdrawal gets no answer.
+        var seq = SNAPSHOT_SEQ + 1
+        val script = {
+            HostScript(
+                onDispatch = { params ->
+                    if (params["action"]!!.jsonObject["type"]!!.jsonPrimitive.content == offered) echoOf(params, seq++, clientId = "client-test-tunnel-1") else null
+                },
+            )
+        }
+        val (consent, provided) = providingRig()
+        withRig(script = script, interaction = consent, provided = provided) {
+            connectToFirstHost()
+            controller.setSessionProviding(SESSION_A, true)
+            settleProviding()
+
+            val before = currentTime
+            assertTrue(controller.setProviding(false))
+
+            assertTrue(currentTime - before <= 3_500, "bounded, not the dispatch timeout: took ${currentTime - before} ms")
+            assertFalse(controller.providingAllowed.value)
+        }
+    }
 
     @Test
     fun `looking after sessions is its own switch, refused until acting for the user is on, and reconnects under its own tier`() = runTest {

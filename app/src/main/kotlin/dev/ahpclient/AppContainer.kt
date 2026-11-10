@@ -198,6 +198,7 @@ class AppContainer(context: Context) {
                     PrefsInteractionSettings(prefs, PrefsInteractionSettings.interactionKeyFor(host.id)),
                     supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                     managementSettings = PrefsInteractionSettings(prefs, PrefsInteractionSettings.managementKeyFor(host.id)),
+                    providingSettings = PrefsInteractionSettings(prefs, PrefsInteractionSettings.providingKeyFor(host.id)),
                     entitled = { pro.unlocked.value },
                 )
             },
@@ -232,6 +233,7 @@ class AppContainer(context: Context) {
             PrefsInteractionSettings(prefs),
             supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
             managementSettings = PrefsInteractionSettings(prefs, PrefsInteractionSettings.MANAGEMENT_KEY),
+            providingSettings = PrefsInteractionSettings(prefs, PrefsInteractionSettings.PROVIDING_KEY),
             entitled = { pro.unlocked.value },
         )
     }

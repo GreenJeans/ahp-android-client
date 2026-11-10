@@ -35,5 +35,10 @@ class PrefsInteractionSettings(
         fun interactionKeyFor(hostId: String) = booleanPreferencesKey("allow_interaction.$hostId")
 
         fun managementKeyFor(hostId: String) = booleanPreferencesKey("allow_management.$hostId")
+
+        /** The third choice: also offer the phone's own tools to the sessions the person picks. Off until they turn it on, and it needs [KEY]. */
+        val PROVIDING_KEY = booleanPreferencesKey("allow_providing")
+
+        fun providingKeyFor(hostId: String) = booleanPreferencesKey("allow_providing.$hostId")
     }
 }
