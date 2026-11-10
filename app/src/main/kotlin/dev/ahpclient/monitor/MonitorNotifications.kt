@@ -32,6 +32,12 @@ object MonitorChannels {
     const val FINISHED = "finished"
     const val PROBLEM = "monitor_problem"
 
+    /** What an agent sends the person through the phone's `phone_notify` tool. */
+    const val PHONE_NOTIFY = "phone_notify"
+
+    /** A Nexus approval waiting for the person's decision on the phone. */
+    const val PHONE_DECISION = "phone_decision"
+
     fun ensure(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
@@ -52,6 +58,16 @@ object MonitorChannels {
         manager.createNotificationChannel(
             NotificationChannel(PROBLEM, "Monitoring problems", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "Background monitoring stopped, or could not start. Tap to open the app and resume it."
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(PHONE_NOTIFY, "Messages from agents", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "A short message an agent you offered your phone's tools to sent you. Tap to open its session."
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(PHONE_DECISION, "Approvals waiting for you", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "A Nexus approval is waiting for your decision on this phone."
             },
         )
     }
