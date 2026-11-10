@@ -12,6 +12,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ahpclient.MainActivity
 import dev.ahpclient.phone.DecisionOutcome
+import dev.ahpclient.phone.DeviceKeyException
+import dev.ahpclient.phone.DeviceKeyStatus
 import dev.ahpclient.phone.GateAction
 import dev.ahpclient.phone.GateRow
 import dev.ahpclient.phone.PhoneDecider

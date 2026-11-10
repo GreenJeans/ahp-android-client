@@ -11,8 +11,12 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import dev.ahpclient.phone.DeviceKeyException
+import dev.ahpclient.phone.DeviceKeyStatus
 import dev.ahpclient.phone.DeviceSigner
+import dev.ahpclient.phone.PairingInfo
 import dev.ahpclient.phone.PhoneDecision
+import dev.ahpclient.phone.PhonePairing
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
@@ -25,26 +29,6 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-
-/** Whether the phone can sign a Nexus decision now. */
-enum class DeviceKeyStatus {
-    /** Before Android 11 the device check cannot be tied to a key, so the phone does not sign decisions at all. */
-    UNSUPPORTED,
-
-    /** No decision key yet: the phone is not paired. */
-    MISSING,
-
-    READY,
-
-    /** The key is gone for good, because the screen lock was removed or a new fingerprint or face was added. Pair the phone again. */
-    INVALIDATED,
-}
-
-/** What the person gives the pairing script (`tools/phone-pair.mjs` in the nexus repo): the key, and the fingerprint to compare. */
-data class PairingInfo(val keyId: String, val fingerprint: String, val publicKeyBase64: String)
-
-/** The Keystore could not make the decision key. The message says what to try, in words the settings screen can show. */
-class DeviceKeyException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
  * The phone's decision key (nexus docs/proposals/2026-11-08-hostline-nexus-integration-spec.md, 5.1 and M10): an EC P-256 key that lives in
@@ -62,13 +46,13 @@ class DeviceKeyException(message: String, cause: Throwable? = null) : Exception(
 class KeystoreDeviceSigner(
     private val screens: AttachedStack<FragmentActivity>,
     private val alias: String = DEFAULT_ALIAS,
-) : DeviceSigner {
+) : DeviceSigner, PhonePairing {
     private val keyStore: KeyStore by lazy { KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) } }
 
     override val publicKeySpki: ByteArray
         get() = (keyStore.getCertificate(alias) ?: throw IllegalStateException("the phone has no decision key")).publicKey.encoded
 
-    fun status(): DeviceKeyStatus {
+    override fun status(): DeviceKeyStatus {
         if (!isSupported(Build.VERSION.SDK_INT)) return DeviceKeyStatus.UNSUPPORTED
         val entry = try {
             keyStore.getKey(alias, null)
@@ -86,7 +70,7 @@ class KeystoreDeviceSigner(
     }
 
     /** The key and the fingerprint to compare on the computer, or null when there is no key to pair. */
-    fun pairingInfo(): PairingInfo? {
+    override fun pairingInfo(): PairingInfo? {
         if (status() != DeviceKeyStatus.READY) return null
         val spki = publicKeySpki
         val keyId = PhoneDecision.keyId(spki)
@@ -95,7 +79,7 @@ class KeystoreDeviceSigner(
 
     /** Makes a new key, replacing any there was (the phone has to be paired again), and returns its public half as SPKI DER. */
     @Synchronized
-    fun createKey(): ByteArray {
+    override fun createKey(): ByteArray {
         check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) { "the device check can only be tied to a key from Android 11" }
         destroyKey()
         try {
