@@ -94,6 +94,8 @@ fun SettingsScreen(
     /** The connected direct host these permissions are for; null when they are for the signed-in account's tunnel hosts. */
     appliesTo: String? = null,
     onManagementChange: (Boolean) -> Unit = {},
+    /** The "Phone tools" tile under "Act for me"; null hides it, which is all an app without the phone's tools shows. */
+    phoneTools: PhoneToolsSettings? = null,
     textScale: Float = TextScale.DEFAULT,
     onTextScale: (Float) -> Unit = {},
     theme: ThemeMode = ThemeMode.SYSTEM,
@@ -169,7 +171,7 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).testTag("permissions_scope"),
             )
-            TileCard(shape = connectedShape(0, 1)) {
+            TileCard(shape = connectedShape(0, if (phoneTools != null) 2 else 1)) {
                 TilePadding {
                     InteractionToggle(
                         allowed = interactionAllowed,
@@ -180,6 +182,12 @@ fun SettingsScreen(
                         supported = interactionSupported,
                         proUnlocked = proUnlocked,
                     )
+                }
+            }
+            if (phoneTools != null) {
+                Spacer(Modifier.height(Design.Gap))
+                TileCard(shape = connectedShape(1, 2)) {
+                    TilePadding { PhoneToolsSection(phoneTools, proUnlocked = proUnlocked) }
                 }
             }
             AboutSection()

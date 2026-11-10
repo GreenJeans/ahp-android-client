@@ -33,6 +33,8 @@ import dev.ahpclient.app.HostCatalog
 import dev.ahpclient.app.HostRef
 import dev.ahpclient.app.OpenChat
 import dev.ahpclient.app.SignInStep
+import dev.ahpclient.clienttools.PhoneSessionChoices
+import dev.ahpclient.clienttools.PhoneToolsController
 import dev.ahpclient.data.UiSettings
 import dev.ahpclient.state.ChangeStats
 import dev.ahpclient.state.ChangesetEntry
@@ -79,6 +81,8 @@ fun AppRoot(
     quickReplyProvider: QuickReplyController? = null,
     /** True in the Android GitHub flavor, where Pro is included. Passed in because this file is shared with iOS, which has no `BuildConfig`. */
     githubBuild: Boolean = false,
+    /** The phone's own tools for agents (a decision card, presence, the decision key). Null, the default, shows none of it. */
+    phoneTools: PhoneToolsController? = null,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     val catalog by controller.hosts.collectAsStateWithLifecycle()
@@ -93,8 +97,10 @@ fun AppRoot(
                     AppState.Restoring -> Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).testTag("restoring"), contentAlignment = Alignment.Center) { Busy("Loading…") }
                     is AppState.SignedOut -> SignInScreen(current, controller::signIn, controller::cancelSignIn, onOpenGitHub, onCopyCode, onUseDirect = controller::useDirectHosts, onTryDemo = controller::openDemoWorkspace)
                     // One call for both, so that going from the host list to a host (and back) keeps the menu, and the sheet over it, as they are.
-                    AppState.Hosts, is AppState.Connected -> Shell(controller, ui, catalog, current as? AppState.Connected, monitorEnabled, notificationsAllowed, onMonitorChange, alerts, sessionRequests, quickReplyProvider, onOpenGitHub, onCopyCode, githubBuild)
+                    AppState.Hosts, is AppState.Connected -> Shell(controller, ui, catalog, current as? AppState.Connected, monitorEnabled, notificationsAllowed, onMonitorChange, alerts, sessionRequests, quickReplyProvider, onOpenGitHub, onCopyCode, githubBuild, phoneTools)
                 }
+                // Over every screen, signed in or not: a gate waiting on the phone is what the person was alerted to.
+                if (phoneTools != null) DecisionCardHost(phoneTools.inbox)
             }
         }
     }
@@ -124,6 +130,7 @@ private fun Shell(
     onOpenGitHub: (String) -> Unit = {},
     onCopyCode: (String) -> Unit = {},
     githubBuild: Boolean = false,
+    phoneTools: PhoneToolsController? = null,
 ) {
     val scope = rememberCoroutineScope()
     val platformUi = rememberPlatformUiActions()
@@ -364,6 +371,41 @@ private fun Shell(
                 if (quickReplyProvider != null) {
                     LaunchedEffect(quickReplyProvider) { quickReplyProvider.refreshStatus() }
                 }
+                // What Settings shows of the phone's tools: read when the screen opens, collected only here.
+                val phoneToolsSettings = phoneTools?.let { tools ->
+                    val providingAllowed by controller.providingAllowed.collectAsStateWithLifecycle()
+                    val providingPicked by controller.providingSessions.collectAsStateWithLifecycle(initialValue = emptySet())
+                    val presenceReading by tools.presence.reading.collectAsStateWithLifecycle()
+                    val pairingView by tools.pairingView.collectAsStateWithLifecycle()
+                    LaunchedEffect(tools) { tools.refreshPairing() }
+                    val sessionChoices = remember(listed, providingPicked) { PhoneSessionChoices.from(listed, providingPicked) }
+                    PhoneToolsSettings(
+                        allowed = providingAllowed,
+                        onAllowedChange = { on ->
+                            scope.launch { if (!controller.setProviding(on)) platformUi.showToast("Could not save the setting") }
+                        },
+                        supported = controller.interactionSupported,
+                        actingAllowed = interactionAllowed,
+                        notificationsAllowed = notificationsAllowed,
+                        presence = presenceReading.state,
+                        onPresenceChange = { which ->
+                            scope.launch { if (!tools.setPresence(which)) platformUi.showToast("Could not save the setting") }
+                        },
+                        sessions = sessionChoices,
+                        picked = providingPicked,
+                        onPick = { uri, on ->
+                            if (!controller.setSessionProviding(uri, on)) platformUi.showToast("Could not change that session")
+                        },
+                        pairing = pairingView,
+                        onMakeKey = { scope.launch { tools.createKey() } },
+                        onCopyKey = { key ->
+                            platformUi.copyToClipboard("Decision key", key)
+                            platformUi.showToast("Key copied")
+                        },
+                        onShareKey = { key -> platformUi.shareText(key, "Hostline decision key") },
+                        listUpdating = stale,
+                    )
+                }
                 SettingsScreen(
                     onBack = { page = Page.MAIN },
                     signedIn = controller.isSignedIn,
@@ -392,6 +434,7 @@ private fun Shell(
                     managementAllowed = managementAllowed,
                     appliesTo = controller.consentScope,
                     onManagementChange = {},
+                    phoneTools = phoneToolsSettings,
                     textScale = textScale,
                     onTextScale = ui::setTextScale,
                     theme = theme,

@@ -2,15 +2,23 @@ package dev.ahpclient.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -18,6 +26,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -29,6 +38,15 @@ import dev.ahpclient.app.HostEntry
 import dev.ahpclient.app.HostList
 import dev.ahpclient.direct.DirectHost
 import dev.ahpclient.app.SignInStep
+import dev.ahpclient.clienttools.PhoneSessionChoice
+import dev.ahpclient.clienttools.PhoneToolsController
+import dev.ahpclient.clienttools.Presence
+import dev.ahpclient.phone.DeviceKeyStatus
+import dev.ahpclient.phone.GateAction
+import dev.ahpclient.phone.GateRow
+import dev.ahpclient.phone.PairingInfo
+import dev.ahpclient.phone.PhoneDecision
+import dev.ahpclient.phone.PhoneDecisionRequest
 import dev.ahpclient.state.ActivityState
 import dev.ahpclient.state.AgentChoice
 import dev.ahpclient.state.ApprovalTarget
@@ -660,6 +678,128 @@ class AccessibilityTest {
         rule.waitForIdle()
 
         check()
+    }
+
+    private val phoneKey = PhoneToolsController.PairingView(
+        DeviceKeyStatus.READY,
+        PairingInfo("0123456789abcdef0123456789abcdef", "0123 4567 89AB CDEF 0123 4567 89AB CDEF", "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfD4pYvJm0m4oUZtqE7xX8mJqVn5l0xkq7r2s0o3u8v9wY1zA2bC3dE4fG5hI6jK7lM8nO9pQ0rS1tU2vW3xY4w=="),
+    )
+
+    private val phoneSessions = listOf(
+        PhoneSessionChoice("ahp-session:/a", "Fix the build", "repo-a"),
+        PhoneSessionChoice("ahp-session:/b", "Untitled session"),
+    )
+
+    private fun phoneTools(
+        allowed: Boolean,
+        acting: Boolean = true,
+        supported: Boolean = true,
+        notifications: Boolean = true,
+        pairing: PhoneToolsController.PairingView? = phoneKey,
+        picked: Set<String> = emptySet(),
+        sessions: List<PhoneSessionChoice> = phoneSessions,
+    ) = PhoneToolsSettings(
+        allowed = allowed, onAllowedChange = {}, supported = supported, actingAllowed = acting, notificationsAllowed = notifications,
+        presence = Presence.AWAY, onPresenceChange = {}, sessions = sessions, picked = picked, onPick = { _, _ -> },
+        pairing = pairing, onMakeKey = {}, onCopyKey = {}, onShareKey = {},
+    )
+
+    @Test
+    fun thePhoneToolsTileInEveryStateAtNormalAndAtTheLargestText() {
+        val states = listOf(
+            phoneTools(allowed = false),
+            phoneTools(allowed = false, acting = false),
+            phoneTools(allowed = false, supported = false),
+            phoneTools(allowed = true),
+            phoneTools(allowed = true, notifications = false, picked = setOf("ahp-session:/a")),
+            phoneTools(allowed = true, pairing = PhoneToolsController.PairingView(DeviceKeyStatus.MISSING, null)),
+            phoneTools(allowed = true, pairing = PhoneToolsController.PairingView(DeviceKeyStatus.MISSING, null, error = "the phone could not make a decision key; is a screen lock set?")),
+            phoneTools(allowed = true, pairing = PhoneToolsController.PairingView(DeviceKeyStatus.INVALIDATED, null)),
+            phoneTools(allowed = true, pairing = PhoneToolsController.PairingView(DeviceKeyStatus.UNSUPPORTED, null)),
+            phoneTools(allowed = true, pairing = null, sessions = emptyList()),
+        )
+        var current by mutableStateOf(states.first())
+        var scale by mutableStateOf(1f)
+        var dark by mutableStateOf(false)
+        rule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = scale)) {
+                AhpTheme(dark) {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        TileCard(shape = connectedShape(0, 1)) { Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { PhoneToolsSection(current) } }
+                    }
+                }
+            }
+        }
+        for (theme in listOf(false, true)) {
+            dark = theme
+            for (fontScale in listOf(1f, 2f)) {
+                scale = fontScale
+                for (state in states) {
+                    current = state
+                    rule.waitForIdle()
+                    // Only what is on screen is checked, so each part of a tall tile is brought into view in turn.
+                    for (tag in listOf("phone_tools_toggle", "phone_presence_section", "phone_pair_section", "phone_sessions_section", "phone_session_ahp-session:/b")) {
+                        if (rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()) {
+                            rule.onNodeWithTag(tag).performScrollTo()
+                            check()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun theSettingsScreenWithThePhoneToolsTileOn() {
+        checkEach(
+            { SettingsScreen({}, monitorEnabled = true, interactionAllowed = true, managementAllowed = true, phoneTools = phoneTools(allowed = false)) },
+            { SettingsScreen({}, interactionAllowed = true, managementAllowed = true, phoneTools = phoneTools(allowed = true)) },
+        )
+    }
+
+    @Test
+    fun theDecisionCardInEveryStateAtNormalAndAtTheLargestText() {
+        val rows = listOf(
+            GateRow("1", "Guard null user in the profile loader", detail = "Adds a null check in UserService.cs before the lookup.", source = "bot"),
+            GateRow("2", "Rename helper"),
+            GateRow("3", "Drop the legacy flag", detail = "line one\nline two"),
+        )
+        val request = PhoneDecisionRequest("g-0123456789abcdef", "Cycle 1 of 3", rows, PhoneDecision.rowsHash(rows), "ab".repeat(32))
+        var scale by mutableStateOf(1f)
+        var dark by mutableStateOf(false)
+        rule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = scale)) {
+                AhpTheme(dark) { DecisionCard(request, onSubmit = {}, onDismiss = {}) }
+            }
+        }
+
+        fun cardCheck() = rule.onNodeWithTag("decision_card").tryPerformAccessibilityChecks()
+        fun choose(row: String, action: GateAction) { rule.onNodeWithTag("decision_${row}_${action.wire}").performScrollTo().performClick() }
+        for (theme in listOf(false, true)) {
+            dark = theme
+            for (fontScale in listOf(1f, 2f)) {
+                scale = fontScale
+                rule.waitForIdle()
+                cardCheck()
+                rule.onNodeWithTag("decision_text_3").performScrollTo()
+                cardCheck()
+            }
+        }
+        // Deciding, an edit with no note (an error), the note, and the whole thing decided, at the largest text.
+        scale = 2f
+        dark = false
+        choose("1", GateAction.APPLY)
+        choose("2", GateAction.EDIT)
+        rule.waitForIdle()
+        cardCheck()
+        rule.onNodeWithTag("decision_2_note").performScrollTo().performTextInput("rename it to tidy")
+        choose("3", GateAction.SKIP)
+        rule.waitForIdle()
+        cardCheck()
+        rule.onNodeWithTag("decision_submit").assertIsEnabled()
+        cardCheck()
     }
 
     /** A check that can never fail proves nothing, so this feeds it a screen with a defect and expects it to object. */
