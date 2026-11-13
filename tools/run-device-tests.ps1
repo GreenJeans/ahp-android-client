@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   `gradlew connectedDebugAndroidTest` runs on every attached device and uninstalls the app afterwards, which wipes a
-  real phone's sign-in. This script builds the app and test APKs, installs them on the serial you name, runs the
+  real phone's sign-in. This script builds the app and test APKs (the `play` flavor), installs them on the serial you name, runs the
   instrumentation there, and leaves the app installed. It refuses a physical device unless -AllowPhysical is given.
 
 .EXAMPLE
@@ -29,11 +29,11 @@ if (-not $attached) { throw "Device '$Serial' is not attached and ready." }
 
 Push-Location $root
 try {
-    & .\gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest | Out-Null
+    & .\gradlew.bat :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Gradle build failed.' }
 
-    $app = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
-    $test = Join-Path $root 'app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk'
+    $app = Join-Path $root 'app\build\outputs\apk\play\debug\app-play-debug.apk'
+    $test = Join-Path $root 'app\build\outputs\apk\androidTest\play\debug\app-play-debug-androidTest.apk'
     & $adb -s $Serial install -r -t $app | Out-Null
     & $adb -s $Serial install -r -t $test | Out-Null
     & $adb -s $Serial shell cmd package compile -m verify -f com.greenjeans.ahpclient | Out-Null
