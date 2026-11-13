@@ -1,5 +1,7 @@
 package dev.ahpclient.ui
 
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
@@ -74,8 +76,19 @@ class DecisionCardTest {
     // The keyboard slides in and out by itself and the card moves with it (imePadding); a tap that lands while it moves is lost.
     private fun type(tag: String, text: String) {
         rule.onNodeWithTag(tag).performScrollTo().performTextInput(text)
+        waitForTheCardsWindowToHaveFocus()
         Espresso.closeSoftKeyboard()
         rule.waitForIdle()
+    }
+
+    /**
+     * The card is a dialog of its own. Espresso gives its window 10 seconds to take focus before it gives up, and on a slow emulator in the middle of a
+     * long run that is not always enough (the window focus moves between the launcher and the test activity on every test). Waits for it here instead.
+     */
+    @OptIn(InternalComposeUiApi::class)
+    private fun waitForTheCardsWindowToHaveFocus() {
+        val view = (rule.onNodeWithTag("decision_card").fetchSemanticsNode().root as ViewRootForTest).view
+        rule.waitUntil(timeoutMillis = 30_000) { view.hasWindowFocus() }
     }
 
     private fun textOf(tag: String): String =
@@ -256,6 +269,7 @@ class DecisionCardTest {
     fun backDismissesToo() {
         show()
 
+        waitForTheCardsWindowToHaveFocus()
         Espresso.pressBack()
         rule.waitForIdle()
 
