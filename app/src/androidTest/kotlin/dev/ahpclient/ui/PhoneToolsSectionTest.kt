@@ -155,6 +155,7 @@ class PhoneToolsSectionTest {
 
         rule.onNodeWithTag("phone_tools_dialog_text").assertTextContains("notification", substring = true)
         rule.onNodeWithTag("phone_tools_dialog_text").assertTextContains("fingerprint, face or screen lock", substring = true)
+        rule.onNodeWithTag("phone_tools_dialog_text").assertTextContains("short note, which an agent can read, that you are on a phone", substring = true)
         rule.onNodeWithTag("phone_tools_dialog_text").assertTextContains("Nothing is offered to a session until you switch it on", substring = true)
         rule.onNodeWithTag("phone_tools_dialog_text").assertTextContains("camera, microphone, location", substring = true)
         assertEquals("nothing changes until it is confirmed", emptyList<Boolean>(), seen.allowed)

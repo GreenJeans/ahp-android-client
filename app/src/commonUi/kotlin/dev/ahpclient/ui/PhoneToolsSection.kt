@@ -129,6 +129,7 @@ fun PhoneToolsSection(settings: PhoneToolsSettings, modifier: Modifier = Modifie
                 Text(
                     "Lets agents in the sessions you pick send you a short notification (at most 5 in 10 minutes per session), read whether you said you are " +
                         "at your desk, away or not to be disturbed, and ask you to approve a Nexus gate on this phone with your fingerprint, face or screen lock. " +
+                        "They also get a short note, which an agent can read, that you are on a phone and how to word replies for it. " +
                         "Nothing is offered to a session until you switch it on below. Agents cannot use your camera, microphone, location, contacts or files. " +
                         "Turning off \"Act for me\", turning this off, or signing out takes the tools back.",
                     modifier = Modifier.testTag("phone_tools_dialog_text"),

@@ -21,6 +21,7 @@ import dev.ahpclient.app.WatchdogDecision
 import dev.ahpclient.auth.GitHubDeviceAuth
 import dev.ahpclient.billing.PlayBillingDriver
 import dev.ahpclient.clienttools.DecisionInbox
+import dev.ahpclient.clienttools.MobileContextPlugin
 import dev.ahpclient.clienttools.PhonePresence
 import dev.ahpclient.clienttools.PhoneTools
 import dev.ahpclient.clienttools.PhoneToolsController
@@ -151,7 +152,7 @@ class AppContainer(context: Context) {
      * The tools offered to the sessions the person picked on one host: a new set per session, so each has its own notification count. [consent] is
      * the host's own, so what is picked on one host is never offered to another.
      */
-    internal fun providedTools(consent: InteractionConsent) = ProvidedTools(consent.providingSessions, "Hostline") {
+    internal fun providedTools(consent: InteractionConsent) = ProvidedTools(consent.providingSessions, "Hostline", plugins = listOf(MobileContextPlugin.plugin)) {
         PhoneTools(
             presence = presence,
             notifier = phoneNotifier,

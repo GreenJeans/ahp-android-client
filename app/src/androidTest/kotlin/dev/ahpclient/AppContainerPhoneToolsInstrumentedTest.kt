@@ -5,9 +5,11 @@ import android.app.NotificationManager
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.ahpclient.ahp.ClientResourceReply
 import dev.ahpclient.app.InteractionConsent
 import dev.ahpclient.clienttools.ClientTool
 import dev.ahpclient.clienttools.ClientToolResult
+import dev.ahpclient.clienttools.MobileContextPlugin
 import dev.ahpclient.clienttools.Presence
 import dev.ahpclient.monitor.NotificationPhoneNotifier
 import kotlinx.coroutines.runBlocking
@@ -19,7 +21,9 @@ import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,6 +74,24 @@ class AppContainerPhoneToolsInstrumentedTest {
         val b = InteractionConsent()
 
         assertNotSame(container.providedTools(a).sessions, container.providedTools(b).sessions)
+    }
+
+    @Test
+    fun everyHostOffersThePresencePluginAndServesItFromItsOwnRegistry() {
+        val a = container.providedTools(InteractionConsent())
+        val b = container.providedTools(InteractionConsent())
+        val skill = buildJsonObject { put("uri", "${MobileContextPlugin.URI}/skills/mobile-context/SKILL.md") }
+
+        assertEquals(listOf(MobileContextPlugin.URI), a.plugins.map { it.uri })
+        assertNotSame("one registry per host", a.resources, b.resources)
+        val lease = a.resources.hold(a.plugins)
+        try {
+            assertTrue("what the host asks for is answered", a.resources.answer("resourceRead", skill) is ClientResourceReply.Result)
+            assertNull("serving it on one host serves it on no other", b.resources.answer("resourceRead", skill))
+        } finally {
+            lease.release()
+        }
+        assertNull("and nothing is served once it is let go", a.resources.answer("resourceRead", skill))
     }
 
     @Test
