@@ -17,7 +17,7 @@ object MobileContextPlugin {
     const val ID = "hostline-mobile-context"
     const val NAME = "Hostline phone"
     const val SKILL = "mobile-context"
-    const val VERSION = "1.0.0"
+    const val VERSION = "1.1.0"
 
     val plugin: VirtualPlugin by lazy {
         VirtualPlugin(
@@ -37,16 +37,27 @@ object MobileContextPlugin {
         put("description", "Tells the agent that its user is on a phone, and when to send a decision or a notice there.")
     }.toString()
 
+    /**
+     * The description is what an agent matches a skill on, so it says when the skill applies (every reply, at any presence) and not only when to
+     * route a gate. It is one plain YAML scalar: no colon followed by a space, no quotes.
+     */
+    const val DESCRIPTION =
+        "Use on every reply in this session at any presence, because the user is reading through Hostline on a phone. " +
+            "Always keep replies short and small-screen friendly. Only when phone_presence says away, also route Nexus gates to the phone."
+
     private val SKILL_TEXT = listOf(
         "---",
         "name: $SKILL",
-        "description: The user is on their phone (Hostline) and may be away from their desk. Use it to word and size replies for a small screen, and to decide when to send a gate or a notice to the phone instead of waiting for a typed reply.",
+        "description: $DESCRIPTION",
         "---",
         "",
-        "# The user is on a phone",
+        "# The user is reading on a phone",
         "",
-        "- Answer in short paragraphs. Do not use a table wider than 3 columns. Do not paste a diff over 40 lines: summarize the change and offer the file.",
-        "- When `phone_presence` says `away`, route every Nexus gate through `phone_request_decision` (open it with `gate_open_phone`) instead of asking in the chat and waiting.",
+        "This applies to every reply in this session, at any presence (`at_desk`, `away` or `do_not_disturb`).",
+        "",
+        "- Always: answer in short paragraphs. Do not use a table wider than 3 columns. Do not paste a diff over 40 lines: summarize the change and offer the file.",
+        "- Before you decide where a Nexus gate goes, call `phone_presence` fresh. Never reuse an earlier result: the user changes it at any time, so a reading from earlier in the conversation may be wrong now.",
+        "- When that fresh reading says `away`, route the gate through `phone_request_decision` (open it with `gate_open_phone`) instead of asking in the chat and waiting. At any other presence, leave the gate to its usual flow.",
         "- Never treat a phone notification as consent. A notification only says something is waiting; a decision counts only when the user signs it on the phone or types it.",
         "",
     ).joinToString("\n")

@@ -61,17 +61,36 @@ class ClientPluginsTest {
         val frontmatter = skill.removePrefix("---\n").substringBefore("\n---\n").lines().associate { it.substringBefore(": ") to it.substringAfter(": ") }
         assertTrue(skill.startsWith("---\n"), "the frontmatter opens the file")
         assertEquals("mobile-context", frontmatter["name"])
-        assertTrue(frontmatter.getValue("description").length in 40..300, "a description the agent can match on")
+        val description = frontmatter.getValue("description")
+        assertTrue(description.length in 40..300, "a description the agent can match on")
+        assertEquals(MobileContextPlugin.DESCRIPTION, description)
+        assertTrue(": " !in description && " #" !in description && '"' !in description && '\'' !in description, "one plain YAML scalar the host's parser reads as it is")
         assertFalse(skill.contains('\r'), "the same text on every platform")
     }
 
     @Test
-    fun `the skill tells the agent the three things the spec asks for`() {
+    fun `the description says the skill is for every reply at any presence, and routing a gate only when away`() {
+        val description = MobileContextPlugin.DESCRIPTION
+        val applies = description.substringBefore(". ")
+
+        assertTrue("every reply" in applies && "any presence" in applies, "when to use it: always, whatever the presence")
+        assertFalse("away" in applies, "the first thing it says does not depend on the user being away")
+        assertTrue("short" in description, "formatting is what applies always")
+        assertTrue("Only when phone_presence says away, also route Nexus gates" in description, "routing a gate is the part that depends on away")
+        assertFalse(description.startsWith("The user is on their phone"), "the wording an agent skipped on at_desk")
+    }
+
+    @Test
+    fun `the skill tells the agent the four things it must know`() {
         val skill = plugin.files.getValue("skills/mobile-context/SKILL.md")
 
-        assertTrue("short paragraphs" in skill && "wider than 3 columns" in skill && "over 40 lines" in skill, "write for a small screen")
-        assertTrue("`phone_presence` says `away`" in skill && "`phone_request_decision`" in skill && "`gate_open_phone`" in skill, "route gates to the phone when away")
+        assertTrue("every reply in this session, at any presence" in skill, "it applies whatever the presence")
+        assertTrue("- Always: answer in short paragraphs" in skill && "wider than 3 columns" in skill && "over 40 lines" in skill, "write for a small screen, always")
+        assertTrue("call `phone_presence` fresh" in skill && "Never reuse an earlier result" in skill, "read the presence again before deciding where a gate goes")
+        assertTrue("fresh reading says `away`" in skill && "`phone_request_decision`" in skill && "`gate_open_phone`" in skill, "route gates to the phone when away")
+        assertTrue("At any other presence, leave the gate to its usual flow" in skill, "and only when away")
         assertTrue("Never treat a phone notification as consent" in skill, "a notification is not consent")
+        assertTrue(skill.indexOf("call `phone_presence` fresh") < skill.indexOf("fresh reading says `away`"), "read first, then route")
     }
 
     @Test
