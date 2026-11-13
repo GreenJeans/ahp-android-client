@@ -2,6 +2,7 @@ package dev.ahpclient.monitor
 
 import android.Manifest
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import android.service.notification.StatusBarNotification
@@ -15,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -157,13 +159,29 @@ class PhoneNotificationsInstrumentedTest {
     }
 
     @Test
-    fun theChannelsExistWithTheImportanceTheyWereMadeWith() {
+    fun theChannelsAreHighImportanceSoBothComeUpAsABanner() {
         MonitorChannels.ensure(context)
 
-        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, manager.getNotificationChannel(MonitorChannels.PHONE_NOTIFY).importance)
-        assertEquals(NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel(MonitorChannels.PHONE_DECISION).importance)
-        assertEquals("phone_notify", MonitorChannels.PHONE_NOTIFY)
+        assertEquals("a message from an agent is a banner, not a small icon", NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel(MonitorChannels.PHONE_NOTIFY).importance)
+        assertEquals("so is an approval that is waiting", NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel(MonitorChannels.PHONE_DECISION).importance)
+        assertEquals("phone_notify_v2", MonitorChannels.PHONE_NOTIFY)
         assertEquals("phone_decision", MonitorChannels.PHONE_DECISION)
+    }
+
+    @Test
+    fun theFirstMessagesChannelIsRemovedAndNeverPostedOn() {
+        // What an earlier build left on the phone: Android keeps the importance a channel was made with, so the new one needs a new id.
+        manager.createNotificationChannel(NotificationChannel(MonitorChannels.LEGACY_PHONE_NOTIFY, "Messages from agents", NotificationManager.IMPORTANCE_DEFAULT))
+        assertNotNull(manager.getNotificationChannel(MonitorChannels.LEGACY_PHONE_NOTIFY))
+
+        MonitorChannels.ensure(context)
+
+        assertNull("the old one is gone, so settings does not list two", manager.getNotificationChannel(MonitorChannels.LEGACY_PHONE_NOTIFY))
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel(MonitorChannels.PHONE_NOTIFY).importance)
+        assertTrue("a message is delivered", runBlocking { notifier.show("Hi", "there", null) })
+        waitFor("the message") { messages().size == 1 }
+        assertEquals(MonitorChannels.PHONE_NOTIFY, messages().single().notification.channelId)
+        assertNotEquals(MonitorChannels.LEGACY_PHONE_NOTIFY, MonitorChannels.PHONE_NOTIFY)
     }
 
     @Test

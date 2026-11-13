@@ -32,10 +32,17 @@ object MonitorChannels {
     const val FINISHED = "finished"
     const val PROBLEM = "monitor_problem"
 
-    /** What an agent sends the person through the phone's `phone_notify` tool. */
-    const val PHONE_NOTIFY = "phone_notify"
+    /**
+     * What an agent sends the person through the phone's `phone_notify` tool. High importance, so it comes up as a banner: at default importance Android only
+     * puts a small icon in the status bar. A channel is created once, and Android never raises the importance of one that exists, so this is a new id and the
+     * first one ([LEGACY_PHONE_NOTIFY]) is removed.
+     */
+    const val PHONE_NOTIFY = "phone_notify_v2"
 
-    /** A Nexus approval waiting for the person's decision on the phone. */
+    /** The first version of the channel above, made at default importance. Deleted by [ensure] so the settings list does not show two. */
+    internal const val LEGACY_PHONE_NOTIFY = "phone_notify"
+
+    /** A Nexus approval waiting for the person's decision on the phone. High importance since it was made. */
     const val PHONE_DECISION = "phone_decision"
 
     fun ensure(context: Context) {
@@ -60,8 +67,9 @@ object MonitorChannels {
                 description = "Background monitoring stopped, or could not start. Tap to open the app and resume it."
             },
         )
+        manager.deleteNotificationChannel(LEGACY_PHONE_NOTIFY)
         manager.createNotificationChannel(
-            NotificationChannel(PHONE_NOTIFY, "Messages from agents", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            NotificationChannel(PHONE_NOTIFY, "Messages from agents", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "A short message an agent you offered your phone's tools to sent you. Tap to open its session."
             },
         )
