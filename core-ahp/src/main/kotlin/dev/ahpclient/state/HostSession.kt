@@ -662,6 +662,8 @@ class HostSession(
             var routing = false
             try {
                 ahp = connector.connect(clientId, lastSeq, connectionScope)
+                // The host reads a published plugin through this connection, so it is told what to answer before anything is published on it.
+                provided?.let { ahp.serveResources(it.resources) }
                 attach(ahp, resume)
                 resume = true
                 // A restart asked for while this was being made means it was made under the old rules: drop it and go again.

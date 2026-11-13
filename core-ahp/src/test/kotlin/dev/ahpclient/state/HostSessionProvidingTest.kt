@@ -1,12 +1,16 @@
 package dev.ahpclient.state
 
+import com.microsoft.agenthostprotocol.generated.AhpErrorCodes
 import com.microsoft.agenthostprotocol.generated.Implementation
 import dev.ahpclient.ahp.CapabilityDeniedException
 import dev.ahpclient.ahp.CapabilityPolicy
+import dev.ahpclient.ahp.FakeSocket
 import dev.ahpclient.clienttools.ClientTool
 import dev.ahpclient.clienttools.ClientToolResult
+import dev.ahpclient.clienttools.MobileContextPlugin
 import dev.ahpclient.clienttools.ProvidedTools
 import dev.ahpclient.clienttools.ProvidingSessions
+import dev.ahpclient.clienttools.VirtualPlugin
 import dev.ahpclient.clienttools.stringArguments
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,6 +24,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -59,12 +64,13 @@ class HostSessionProvidingTest {
         vararg scripts: HostScript,
         withProvidePolicy: Boolean = true,
         toolSets: MutableList<String> = mutableListOf(),
+        plugins: List<VirtualPlugin> = emptyList(),
     ): Rig {
         val providing = ProvidingSessions()
         val ran = mutableListOf<JsonObject>()
         val policy = if (withProvidePolicy) CapabilityPolicy.INTERACT.withProviding(providing::channels) else CapabilityPolicy.INTERACT
         val connector = ScriptedConnector(*scripts, policy = policy)
-        val provided = ProvidedTools(providing, "Hostline") { session ->
+        val provided = ProvidedTools(providing, "Hostline", plugins = plugins) { session ->
             toolSets += session
             listOf(echoTool(ran))
         }
@@ -289,5 +295,112 @@ class HostSessionProvidingTest {
             rig.connector.sockets.last().sent.filter { it["method"]?.jsonPrimitive?.content == "dispatchAction" }
                 .map { it["params"]!!.jsonObject.let { p -> p["channel"]!!.jsonPrimitive.content to p["action"]!!.jsonObject["type"]!!.jsonPrimitive.content } },
         )
+    }
+
+    // --- the presence plugin (AC9) ---------------------------------------------------------------------------------
+
+    private val plugin = MobileContextPlugin.plugin
+    private val skillUri = "${MobileContextPlugin.URI}/skills/mobile-context/SKILL.md"
+
+    /** The host asking the client to read [uri], and what the client answered, as the reply frame. */
+    private fun TestScope.hostReads(rig: Rig, uri: String, id: Long = nextRequestId++, socket: FakeSocket = rig.socket): JsonObject {
+        socket.serverSends("""{"jsonrpc":"2.0","id":$id,"method":"resourceRead","params":{"channel":"ahp-root:","uri":"$uri"}}""")
+        runCurrent()
+        return socket.sent.single { it["method"] == null && it["id"]?.jsonPrimitive?.content == id.toString() }
+    }
+
+    private var nextRequestId = 9_000L
+
+    private fun JsonObject.code(): Long = getValue("error").jsonObject.getValue("code").jsonPrimitive.content.toLong()
+
+    @Test
+    fun `the plugin goes out with the tools, and the host can read it from the phone while it is offered`() = runTest {
+        val rig = rig(script(), plugins = listOf(plugin)).start()
+
+        rig.providing.want(SESSION_A)
+        settle()
+
+        val sent = rig.socket.sent.single { it["method"]?.jsonPrimitive?.content == "dispatchAction" }["params"]!!.jsonObject["action"]!!.jsonObject["activeClient"]!!.jsonObject
+        val published = sent["customizations"]!!.jsonArray.single().jsonObject
+        assertEquals(MobileContextPlugin.URI, published["uri"]!!.jsonPrimitive.content)
+        assertEquals(plugin.nonce, published["nonce"]!!.jsonPrimitive.content)
+        val reply = hostReads(rig, skillUri)
+        assertEquals(plugin.files.getValue("skills/mobile-context/SKILL.md"), reply["result"]!!.jsonObject["data"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `before anything is offered, and for a session nobody turned on, the host's read is method not found`() = runTest {
+        val rig = rig(script(), plugins = listOf(plugin)).start()
+
+        assertEquals(-32601L, hostReads(rig, skillUri).code())
+
+        rig.host.openSession(SESSION_A)
+        settle()
+        assertEquals(-32601L, hostReads(rig, skillUri).code())
+    }
+
+    @Test
+    fun `when the offer is withdrawn the plugin is no longer served`() = runTest {
+        val rig = rig(script(), plugins = listOf(plugin)).start()
+        rig.providing.want(SESSION_A)
+        settle()
+        assertTrue("result" in hostReads(rig, skillUri))
+
+        rig.providing.unwant(SESSION_A)
+        settle()
+
+        assertEquals(listOf(SESSION_A to "session/activeClientSet", SESSION_A to "session/activeClientRemoved"), rig.dispatched())
+        assertEquals(-32601L, hostReads(rig, skillUri).code())
+    }
+
+    @Test
+    fun `two sessions offer one plugin, and it is served until the last of them is withdrawn`() = runTest {
+        val rig = rig(script(), plugins = listOf(plugin)).start()
+        rig.providing.want(SESSION_A)
+        rig.providing.want(SESSION_B)
+        settle()
+
+        rig.providing.unwant(SESSION_A)
+        settle()
+        assertTrue("result" in hostReads(rig, skillUri), "SESSION_B still offers it")
+
+        rig.providing.unwant(SESSION_B)
+        settle()
+        assertEquals(-32601L, hostReads(rig, skillUri).code())
+    }
+
+    @Test
+    fun `while it is offered only the plugin can be read, never a file of the phone`() = runTest {
+        val rig = rig(script(), plugins = listOf(plugin)).start()
+        rig.providing.want(SESSION_A)
+        settle()
+
+        for (uri in listOf("file:///data/data/com.greenjeans.ahpclient/shared_prefs/ahp.xml", "virtual://hostline/elsewhere", "${MobileContextPlugin.URI}/../x")) {
+            assertEquals(AhpErrorCodes.NOT_FOUND.toLong(), hostReads(rig, uri).code(), uri)
+        }
+    }
+
+    @Test
+    fun `after a drop the plugin is served on the new connection, which is the one the host asks`() = runTest {
+        val rig = rig(script(), script(), plugins = listOf(plugin)).start()
+        rig.providing.want(SESSION_A)
+        settle()
+
+        rig.socket.serverCloses(1011)
+        rig.host.awaitState { it is ConnState.Reconnecting }
+        rig.host.awaitState { it == ConnState.Online }
+        settle()
+
+        val second = rig.connector.sockets.last()
+        assertEquals(plugin.files.getValue("skills/mobile-context/SKILL.md"), hostReads(rig, skillUri, socket = second)["result"]!!.jsonObject["data"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a host with no plugins to offer answers every read as before`() = runTest {
+        val rig = rig(script()).start()
+        rig.providing.want(SESSION_A)
+        settle()
+
+        assertEquals(-32601L, hostReads(rig, skillUri).code())
     }
 }

@@ -53,6 +53,10 @@ class ProvidingSessions {
 class ProvidedTools(
     val sessions: ProvidingSessions,
     val displayName: String,
+    /** Published with the tools of every session, and served to the host from [resources] for as long as the session's offer lasts. */
+    val plugins: List<VirtualPlugin> = emptyList(),
+    /** What the host's connection answers with when it asks for a plugin's files; one per host, shared by all of its sessions. */
+    val resources: ClientPlugins = ClientPlugins(),
     /** A new set per session, so each has its own notification count (M13). */
     val toolsFor: (sessionUri: String) -> List<ClientTool>,
 )

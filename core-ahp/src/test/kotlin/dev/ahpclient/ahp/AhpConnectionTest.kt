@@ -19,10 +19,12 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import kotlinx.serialization.json.put
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AhpConnectionTest {
@@ -622,6 +624,52 @@ class AhpConnectionTest {
         assertNull(reply["method"], "an error response is not a call")
         assertEquals(7L, reply["id"]!!.jsonPrimitive.long)
         assertEquals(-32601L, reply["error"]!!.jsonObject["code"]!!.jsonPrimitive.long)
+    }
+
+    @Test
+    fun `a request the client serves is answered from what it serves, any other still gets method not found, and none of it is a call`() = runTest {
+        val socket = FakeSocket()
+        val connection = connection(socket) // READ: a reply is not an action, so no tier is needed for it
+        connection.serveResources(
+            ClientResources { method, params ->
+                when (method) {
+                    "resourceRead" -> ClientResourceReply.Result(buildJsonObject { put("data", params["uri"]!!.jsonPrimitive.content); put("encoding", "utf-8") })
+                    "resourceList" -> ClientResourceReply.Failure(-32008, "nothing here")
+                    else -> null
+                }
+            },
+        )
+
+        socket.serverSends("""{"jsonrpc":"2.0","id":7,"method":"resourceRead","params":{"channel":"ahp-root:","uri":"virtual://x/p/a.md"}}""")
+        socket.serverSends("""{"jsonrpc":"2.0","id":8,"method":"resourceList","params":{"uri":"virtual://x/p"}}""")
+        socket.serverSends("""{"jsonrpc":"2.0","id":9,"method":"resourceWrite","params":{}}""")
+        runCurrent()
+
+        val replies = socket.sent.associateBy { it["id"]!!.jsonPrimitive.long }
+        assertEquals(setOf(7L, 8L, 9L), replies.keys)
+        assertTrue(replies.values.all { it["method"] == null }, "replies only: nothing was sent as a call")
+        assertEquals("virtual://x/p/a.md", replies.getValue(7)["result"]!!.jsonObject["data"]!!.jsonPrimitive.content)
+        assertEquals(-32008L, replies.getValue(8)["error"]!!.jsonObject["code"]!!.jsonPrimitive.long)
+        assertEquals(-32601L, replies.getValue(9)["error"]!!.jsonObject["code"]!!.jsonPrimitive.long)
+    }
+
+    @Test
+    fun `a server that fails answers with an internal error that says nothing of why, and one taken away stops answering`() = runTest {
+        val socket = FakeSocket()
+        val connection = connection(socket)
+        connection.serveResources(ClientResources { _, _ -> error("could not open /data/user/0/secret") })
+
+        socket.serverSends("""{"jsonrpc":"2.0","id":1,"method":"resourceRead","params":{"uri":"virtual://x/p/a.md"}}""")
+        runCurrent()
+        val failed = socket.sent.single()["error"]!!.jsonObject
+        assertEquals(-32603L, failed["code"]!!.jsonPrimitive.long)
+        assertTrue("secret" !in failed["message"]!!.jsonPrimitive.content && "/data" !in failed["message"]!!.jsonPrimitive.content)
+
+        connection.serveResources(ClientResources { _, _ -> ClientResourceReply.Result(buildJsonObject { put("data", "x") }) })
+        connection.serveResources(null)
+        socket.serverSends("""{"jsonrpc":"2.0","id":2,"method":"resourceRead","params":{"uri":"virtual://x/p/a.md"}}""")
+        runCurrent()
+        assertEquals(-32601L, socket.sent.last()["error"]!!.jsonObject["code"]!!.jsonPrimitive.long)
     }
 
     @Test

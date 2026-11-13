@@ -76,6 +76,8 @@ class ClientToolHost(
     val clientId: String,
     private val displayName: String,
     tools: List<ClientTool>,
+    /** Plugins published with the tools (`customizations` of the active client). The caller serves them: see [ClientPlugins]. */
+    private val plugins: List<VirtualPlugin> = emptyList(),
 ) {
     private val byName: Map<String, ClientTool> = tools.associateBy { it.name }
     private val calls = HashMap<String, Progress>()
@@ -240,6 +242,7 @@ class ClientToolHost(
                 },
             ),
         )
+        if (plugins.isNotEmpty()) put("customizations", JsonArray(plugins.map { it.customizationJson() }))
     }
 
     private fun action(type: String, fields: JsonObjectBuilder.() -> Unit): StateAction {

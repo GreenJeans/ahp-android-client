@@ -124,8 +124,9 @@ sealed class AhpException(message: String, cause: Throwable? = null) : Exception
 
 /**
  * JSON-RPC 2.0 over a [TextSocket] speaking AHP. Every outbound frame goes through [policy]; the socket is private, so
- * there is no other way to send. The one deliberate exception is the `-32601 Method not found` reply to a request the
- * host sends us: an error response changes no state and is not a call this client makes.
+ * there is no other way to send. The deliberate exceptions are the replies to a request the host sends us: an error response
+ * changes no state and is not a call this client makes, so `-32601 Method not found` goes out for every request, and the
+ * resource requests are answered from [serveResources] when the client has published something there (and only then).
  *
  * Notifications are delivered on a single-collector [notifications] flow backed by a buffer of [maxQueuedNotifications], so
  * nothing that arrives between `subscribe` returning and the collector starting is lost. A notification is never dropped to
@@ -149,6 +150,16 @@ class AhpConnection(
     private val configFacts = ConcurrentHashMap<String, ConfigFacts>()
     private val inbox = Channel<ServerNotification>(maxQueuedNotifications)
     private val closedBy = AtomicReference<AhpException.ConnectionClosed?>(null)
+
+    private val resources = AtomicReference<ClientResources?>(null)
+
+    /**
+     * Lets the host read what [server] serves, for as long as this connection lasts; null stops it. A request the server does not
+     * answer, and every request while none is set, gets `-32601 Method not found`.
+     */
+    fun serveResources(server: ClientResources?) {
+        resources.set(server)
+    }
 
     /** The windowed subscriptions on this connection, by channel (see [ChannelWindow]). */
     private val windows = ConcurrentHashMap<String, ChannelWindow>()
@@ -529,7 +540,7 @@ class AhpConnection(
                     else -> handleNotification(method, params)
                 }
             }
-            method != null && id != null -> replyMethodNotFound(id)
+            method != null && id != null -> replyToHostRequest(id, method, frame["params"] as? JsonObject)
             id != null -> handleResponse(id, frame)
             else -> enqueue(ServerNotification.Undecodable(method, AhpException.Protocol("frame has neither a method nor an id")))
         }
@@ -667,14 +678,27 @@ class AhpConnection(
         waiting.completeExceptionally(AhpException.Rpc(code, message, error["data"]))
     }
 
-    private fun replyMethodNotFound(id: Long) {
+    /** The reply to a request the host sent: the served answer when there is one, otherwise `-32601 Method not found`. */
+    private fun replyToHostRequest(id: Long, method: String, params: JsonObject?) {
+        val answer = try {
+            resources.get()?.answer(method, params ?: JsonObject(emptyMap()))
+        } catch (_: Exception) {
+            ClientResourceReply.Failure(JsonRpcErrorCodes.INTERNAL_ERROR, "The client could not answer")
+        }
         val reply = buildJsonObject {
             put("jsonrpc", "2.0")
             put("id", id)
-            put("error", buildJsonObject {
-                put("code", JsonRpcErrorCodes.METHOD_NOT_FOUND)
-                put("message", "Method not found")
-            })
+            when (answer) {
+                is ClientResourceReply.Result -> put("result", answer.value)
+                is ClientResourceReply.Failure -> put("error", buildJsonObject {
+                    put("code", answer.code)
+                    put("message", answer.message)
+                })
+                null -> put("error", buildJsonObject {
+                    put("code", JsonRpcErrorCodes.METHOD_NOT_FOUND)
+                    put("message", "Method not found")
+                })
+            }
         }
         socket.send(reply.toString())
     }

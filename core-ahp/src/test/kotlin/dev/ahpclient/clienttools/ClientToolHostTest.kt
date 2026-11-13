@@ -75,6 +75,23 @@ class ClientToolHostTest {
     }
 
     @Test
+    fun `plugins are published with the tools, under their address and nonce, and a client with none publishes no customizations`() {
+        val plain = ClientToolHost(me, "Hostline", listOf(echoTool()))
+        assertNull(plain.activeClient().customizations)
+        assertNull(wire(plain.publishAction()).getValue("activeClient").jsonObject["customizations"])
+
+        val plugin = MobileContextPlugin.plugin
+        val withPlugin = ClientToolHost(me, "Hostline", listOf(echoTool()), listOf(plugin))
+        val entry = withPlugin.activeClient().customizations!!.single()
+        assertEquals(plugin.uri, entry.uri)
+        assertEquals(plugin.nonce, entry.nonce)
+        val sent = wire(withPlugin.publishAction()).getValue("activeClient").jsonObject.getValue("customizations").jsonArray.single().jsonObject
+        assertEquals(plugin.uri, sent.getValue("uri").jsonPrimitive.content)
+        assertEquals(plugin.nonce, sent.getValue("nonce").jsonPrimitive.content)
+        assertNull(wire(withPlugin.withdrawAction())["customizations"], "withdrawing names the client, which takes its plugins with it")
+    }
+
+    @Test
     fun `tool names must be unique and well formed`() {
         assertFailsWith<IllegalArgumentException> { host(echoTool(), echoTool()) }
         for (bad in listOf("", "has space", "a".repeat(65), "dot.name")) {

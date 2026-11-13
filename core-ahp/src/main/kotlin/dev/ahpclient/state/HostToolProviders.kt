@@ -56,8 +56,10 @@ internal class HostToolProviders(
 
     private suspend fun provide(sessionUri: String) {
         val owner = Any()
-        val tools = ClientToolHost(host.clientId, provided.displayName, provided.toolsFor(sessionUri))
+        val tools = ClientToolHost(host.clientId, provided.displayName, provided.toolsFor(sessionUri), provided.plugins)
         val provision = ToolProvision(tools, toSession = { action -> send(sessionUri, action) })
+        // Served before the offer goes out: the host starts reading the plugin as soon as it has it.
+        val serving = provided.resources.hold(provided.plugins)
         val store = host.openSession(sessionUri)
         provided.sessions.permit(sessionUri, owner, setOf(sessionUri))
         try {
@@ -66,10 +68,11 @@ internal class HostToolProviders(
                 launch { serveChats(sessionUri, owner, store, provision) }
             }
         } finally {
-            // The withdrawal has gone out by now (ToolProvision.offer does it as it ends); only then do the channels stop being allowed.
+            // The withdrawal has gone out by now (ToolProvision.offer does it as it ends); only then do the channels stop being allowed and the plugin stop being served.
             withContext(NonCancellable) {
                 host.closeSession(sessionUri)
                 provided.sessions.release(sessionUri, owner)
+                serving.release()
             }
         }
     }
