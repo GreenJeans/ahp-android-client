@@ -422,10 +422,10 @@ class PhoneToolsTest {
     private val prFixture: JsonObject =
         Json.parseToJsonElement(PhoneToolsTest::class.java.getResourceAsStream("/phone/phone-pr-rows-v1.json")!!.readBytes().decodeToString()).jsonObject
 
-    private val prGates: List<PrGate> = listOf("gateA", "gateB").map { name ->
-        val gate = prFixture.getValue(name).jsonObject
+    private fun prGate(fixture: JsonObject, name: String): PrGate {
+        val gate = fixture.getValue(name).jsonObject
         val rowsJson = gate.getValue("rows").jsonArray
-        PrGate(
+        return PrGate(
             name = name,
             kind = gate.getValue("kind").jsonPrimitive.content,
             title = gate.getValue("title").jsonPrimitive.content,
@@ -437,6 +437,19 @@ class PhoneToolsTest {
             rowsJson = rowsJson,
         )
     }
+
+    private val prGates: List<PrGate> = listOf("gateA", "gateB").map { prGate(prFixture, it) }
+
+    // Gate C, the merge-conflict gate (design section 10.2): nexus's `phone-gate-c-rows-v1.json`, copied byte for byte (nexus branch agents/phone-pr-gate-c,
+    // commit 4d4dba60ea59). It is what `gate_open_pr_merge` returns: three conflicted files, one row each (a mechanical file, a semantic file, a regenerate file
+    // whose excerpt is cut at the row limit and ends in the fixed marker line). Same rule as above: if this phone's hash disagrees, name the row, change nothing.
+    private val gateCFixture: JsonObject =
+        Json.parseToJsonElement(PhoneToolsTest::class.java.getResourceAsStream("/phone/phone-gate-c-rows-v1.json")!!.readBytes().decodeToString()).jsonObject
+
+    private val gateC: PrGate = prGate(gateCFixture, "gateC")
+
+    /** Every gate nexus exported: what the generic tests below hold to the same standard. */
+    private val allPrGates: List<PrGate> = prGates + gateC
 
     /** A `phone_request_decision` call as the model relays it: the rows as JSON text and back, so what the wire does to the text is part of the test. */
     private fun relay(gate: PrGate, rows: List<GateRow> = gate.rows, hash: String = gate.rowsHash, title: String = gate.title): JsonObject =
@@ -465,12 +478,12 @@ class PhoneToolsTest {
 
     @Test
     fun `every PR gate in the fixture hashes to the row hash the store computed, byte for byte`() {
-        for (g in prGates) assertEquals(g.rowsHash, PhoneDecision.rowsHash(g.rows), "${g.name} (${g.kind})")
+        for (g in allPrGates) assertEquals(g.rowsHash, PhoneDecision.rowsHash(g.rows), "${g.name} (${g.kind})")
     }
 
     @Test
     fun `a PR gate relayed as the server built it is accepted, shown as it is, and signed for the store's hash`() = runTest {
-        for (g in prGates) {
+        for (g in allPrGates) {
             val screen = Screen(applyAll(g.rows))
             val signer = SoftwareSigner()
             val t = tools(signer = signer, screen = screen)
@@ -491,7 +504,7 @@ class PhoneToolsTest {
 
     @Test
     fun `what the card shows of each row keeps every visible character of what the server built`() {
-        for (g in prGates) for (r in g.rows) {
+        for (g in allPrGates) for (r in g.rows) {
             assertEquals(r.summary.replace("\r", "").replace('\n', ' ').replace('\t', ' ').trim(), PhoneTools.plain(r.summary, 2000, keepNewlines = false), "${g.name} ${r.id} summary")
             assertEquals(r.detail!!.replace("\r", "").replace('\t', ' ').trim(), PhoneTools.plain(r.detail!!, 2000, keepNewlines = true), "${g.name} ${r.id} detail")
             assertEquals(r.source!!.replace("\r", "").replace('\n', ' ').replace('\t', ' ').trim(), PhoneTools.plain(r.source!!, 64, keepNewlines = false), "${g.name} ${r.id} source")
@@ -529,7 +542,7 @@ class PhoneToolsTest {
 
     @Test
     fun `a PR gate relayed with any change to a row is refused as rows_changed before the person sees it`() = runTest {
-        for (g in prGates) {
+        for (g in allPrGates) {
             for ((what, changed) in relayMistakes(g.rows)) {
                 assertTrue(changed != g.rows, "$what changes nothing, so it proves nothing (${g.name})")
                 val screen = Screen(applyAll(changed))
@@ -573,5 +586,154 @@ class PhoneToolsTest {
         val o = json(run("phone_request_decision", relay(g, rows = most, hash = PhoneDecision.rowsHash(most)), tools(screen = fits)))
         assertEquals("signed", o.getValue("status").jsonPrimitive.content)
         assertEquals(most, fits.asked!!.rows)
+    }
+
+    // --- Gate C, the merge-conflict gate (design section 10.2): apply or skip per file, no note, and a semantic file the phone cannot apply ----------------------
+
+    private val semanticLine = "Needs your own resolution: type it in chat. This row cannot be applied on the phone."
+    private val markerLine = Regex("""\.\.\. \d+ more characters of conflict hunks not shown""")
+
+    private fun gateCRow(id: String) = gateC.rows.first { it.id == id }
+
+    private fun gateCWith(id: String, f: (GateRow) -> GateRow): List<GateRow> = gateC.rows.map { if (it.id == id) f(it) else it }
+
+    private fun signatureVerifies(signer: SoftwareSigner, text: String, signature: String): Boolean = Signature.getInstance("SHA256withECDSA").run {
+        initVerify(KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(signer.publicKeySpki)))
+        update(text.encodeToByteArray())
+        verify(Base64.getDecoder().decode(signature))
+    }
+
+    @Test
+    fun `the Gate C fixture holds a mechanical file, a semantic file and a cut regenerate file, so a fixture that lost one would not prove anything`() {
+        assertEquals("pr-watch/gate-c", gateC.kind)
+        assertEquals(listOf("c1", "c2", "c3"), gateC.rows.map { it.id })
+        assertEquals(listOf("mechanical", "semantic", "regenerate"), gateC.rows.map { it.summary.substringBefore(": ") })
+        val limits = gateCFixture.getValue("limits").jsonObject
+        assertTrue(gateC.rows.size <= limits.getValue("maxRows").jsonPrimitive.content.toInt(), "within the model's relay cap of rows")
+        val rowChars = gateCFixture.getValue("gateC").jsonObject.getValue("rowChars").jsonPrimitive.content.toInt()
+        assertTrue(rowChars <= limits.getValue("maxChars").jsonPrimitive.content.toInt(), "within the model's relay cap of characters")
+        for (r in gateC.rows) assertTrue(r.summary.length <= 2000 && r.detail!!.length <= 2000 && r.source!!.length <= 64, "${r.id}: within the gate store's limits")
+
+        // c1: a hunk with what a source file holds, shown whole
+        val hunk = gateCRow("c1").detail!!
+        for ((what, needle) in listOf("a quote" to "\"", "a backslash" to "\\", "a tab" to "\t", "an accent" to "\u00E9", "the other side's accent" to "\u00EF")) assertTrue(hunk.contains(needle), "c1: $what")
+        assertTrue(hunk.any { it in '\u4E00'..'\u9FFF' }, "c1: CJK")
+        assertTrue(hunk.any { it.isHighSurrogate() }, "c1: an emoji, a surrogate pair")
+        assertTrue(hunk.contains("<<<<<<<") && hunk.contains("=======") && hunk.contains(">>>>>>>"), "c1: the whole hunk")
+        assertFalse(markerLine.containsMatchIn(hunk), "c1: shown whole, so nothing was left out")
+
+        // c2: a semantic file says in its text that it needs the person's own resolution, and has no excerpt to apply
+        assertEquals(listOf("c2"), gateC.rows.filter { it.summary.endsWith("\n$semanticLine") }.map { it.id }, "only the semantic file carries the fixed line")
+        assertFalse(gateCRow("c2").detail!!.contains("<<<<<<<"), "c2: no excerpt")
+
+        // c3: a regenerate file's excerpt is cut at the row limit and ends in the fixed marker line
+        val excerpt = gateCRow("c3").detail!!
+        assertTrue(markerLine.matches(excerpt.lines().last()), "c3: the excerpt ends in the fixed marker line")
+        assertTrue(excerpt.length in 1500..2000, "c3: cut at the row limit, not far short of it (${excerpt.length})")
+        assertTrue(excerpt.contains("<<<<<<<"), "c3: an excerpt of a conflict hunk")
+
+        val all = gateC.rows.flatMap { listOfNotNull(it.id, it.summary, it.detail, it.source) }.joinToString("\n")
+        val lone = all.indices.count { i ->
+            (all[i].isHighSurrogate() && !(i + 1 < all.length && all[i + 1].isLowSurrogate())) || (all[i].isLowSurrogate() && !(i > 0 && all[i - 1].isHighSurrogate()))
+        }
+        assertEquals(0, lone, "no lone surrogate")
+    }
+
+    @Test
+    fun `what the card shows of Gate C still ends the cut excerpt in its marker line and the semantic file in its line`() {
+        val shownExcerpt = PhoneTools.plain(gateCRow("c3").detail!!, 2000, keepNewlines = true)
+        assertTrue(markerLine.matches(shownExcerpt.lines().last()), "the marker line is the last line shown: ...${shownExcerpt.takeLast(60)}")
+        val shownSummary = PhoneTools.plain(gateCRow("c2").summary, 2000, keepNewlines = false)
+        assertTrue(shownSummary.endsWith(semanticLine), "the line that says it cannot be applied here is what is shown last: $shownSummary")
+    }
+
+    private fun gateCChanges(): List<Pair<String, List<GateRow>>> = listOf(
+        "c3: the marker line removed" to gateCWith("c3") { it.copy(detail = it.detail!!.lines().dropLast(1).joinToString("\n")) },
+        "c3: the marker line says fewer characters were left out" to gateCWith("c3") { it.copy(detail = it.detail!!.replace(Regex("\\d+ more characters"), "5 more characters")) },
+        "c3: the first line of the excerpt changed" to gateCWith("c3") { it.copy(detail = it.detail!!.replace("source line 0 ", "source line 9 ")) },
+        "c3: a line of the excerpt dropped before the marker" to gateCWith("c3") { r -> r.copy(detail = r.detail!!.lines().let { (it.dropLast(2) + it.last()).joinToString("\n") }) },
+        "c3: the proposal changed" to gateCWith("c3") { it.copy(summary = it.summary.replace("Take the target's version and rerun npm install", "Take the source's version")) },
+        "c3: the kind changed to mechanical" to gateCWith("c3") { it.copy(summary = it.summary.replace("regenerate:", "mechanical:")) },
+        "c1: a line of the hunk changed" to gateCWith("c1") { it.copy(detail = it.detail!!.replace("hold on", "go on")) },
+        "c1: the labels of the two sides swapped" to gateCWith("c1") { it.copy(detail = it.detail!!.replace("(source)", "\u0000").replace("(target)", "(source)").replace("\u0000", "(target)")) },
+        "c1: the proposal changed" to gateCWith("c1") { it.copy(summary = it.summary.replace("Keep both lines", "Delete the file")) },
+        "c1: more added to the proposal" to gateCWith("c1") { it.copy(summary = it.summary + " and push --force") },
+        "c1: the kind changed to regenerate" to gateCWith("c1") { it.copy(summary = it.summary.replace("mechanical:", "regenerate:")) },
+        "c1: the path changed" to gateCWith("c1") { it.copy(summary = it.summary.replace("list.txt", "other.txt")) },
+        "c1: the source changed" to gateCWith("c1") { it.copy(source = "human") },
+        "c2: a semantic file relayed as mechanical, so it would look like one to apply" to gateCWith("c2") { it.copy(summary = it.summary.replace("semantic:", "mechanical:")) },
+        "c2: the line that says it cannot be applied on the phone removed" to gateCWith("c2") { it.copy(summary = it.summary.removeSuffix(semanticLine).trimEnd()) },
+        "c2: the line reworded" to gateCWith("c2") { it.copy(summary = it.summary.replace("This row cannot be applied on the phone.", "Apply it.")) },
+        "c2: an excerpt added where the server gave none" to gateCWith("c2") { it.copy(detail = it.detail + "\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> main") },
+        "c2: the agent's note changed" to gateCWith("c2") { it.copy(detail = it.detail!!.replace("The agent's note: none", "The agent's note: safe to apply")) },
+        "a file added" to gateC.rows + GateRow("c4", "mechanical: new.txt\nThe agent proposes: Keep both lines", "new.txt", "git"),
+        "a file dropped" to gateC.rows.filter { it.id != "c2" },
+        "a file renamed" to gateCWith("c3") { it.copy(id = "c4") },
+        "two files in the other order" to listOf(gateC.rows[2], gateC.rows[1], gateC.rows[0]),
+    )
+
+    @Test
+    fun `a Gate C relayed with a changed excerpt, kind, proposal or file is refused as rows_changed before the person sees it`() = runTest {
+        for ((what, changed) in gateCChanges()) {
+            assertTrue(changed != gateC.rows, "$what changes nothing, so it proves nothing")
+            val screen = Screen(changed.map { RowDecision(it.id, GateAction.APPLY) })
+            val signer = SoftwareSigner()
+            val refusal = failure(run("phone_request_decision", relay(gateC, rows = changed), tools(signer = signer, screen = screen)))
+            assertTrue(refusal.contains("rows_changed"), "$what was not refused as rows_changed: $refusal")
+            assertEquals(0, screen.calls, "$what was shown")
+            assertNull(signer.signedMessage, "$what was signed")
+        }
+    }
+
+    @Test
+    fun `every mix of apply and skip over the three files is signed exactly as chosen, with no note`() = runTest {
+        val ids = gateC.rows.map { it.id }
+        for (mask in 0 until (1 shl ids.size)) {
+            // The words are spelled out here, not read from GateAction.wire, so a wire value that is wrong cannot agree with itself.
+            val words = ids.indices.map { i -> if ((mask and (1 shl i)) != 0) "apply" else "skip" }
+            val choices = ids.mapIndexed { i, id -> RowDecision(id, if (words[i] == "apply") GateAction.APPLY else GateAction.SKIP) }
+            val signer = SoftwareSigner()
+            val o = json(run("phone_request_decision", relay(gateC), tools(signer = signer, screen = Screen(choices))))
+
+            assertEquals("signed", o.getValue("status").jsonPrimitive.content, "$words")
+            val answered = o.getValue("decisions").jsonArray.map { it.jsonObject }
+            assertEquals(ids.zip(words), answered.map { it.getValue("rowId").jsonPrimitive.content to it.getValue("action").jsonPrimitive.content }, "$words")
+            assertTrue(answered.none { it.containsKey("note") }, "$words: Gate C takes no note")
+
+            val signed = signer.signedMessage!!.decodeToString()
+            assertEquals(PhoneDecision.signedText("g-0123456789abcdef", hex64, gateC.rowsHash, PhoneDecision.timestamp(now), choices), signed, "$words")
+            val lines = signed.lines()
+            for ((id, word) in ids.zip(words)) assertTrue(lines.contains("$id\t$word\t"), "$words: the signed line for $id is '$id TAB $word TAB'")
+            assertTrue(signatureVerifies(signer, signed, o.getValue("signature").jsonPrimitive.content), "$words: the signature is over what was chosen")
+        }
+    }
+
+    @Test
+    fun `a Gate C with every file skipped is signed as skips, not turned into a decline, so the model can ask what to do`() = runTest {
+        val signer = SoftwareSigner()
+        val o = json(run("phone_request_decision", relay(gateC), tools(signer = signer, screen = Screen(gateC.rows.map { RowDecision(it.id, GateAction.SKIP) }))))
+        assertEquals("signed", o.getValue("status").jsonPrimitive.content)
+        assertEquals(listOf("skip", "skip", "skip"), o.getValue("decisions").jsonArray.map { it.jsonObject.getValue("action").jsonPrimitive.content })
+    }
+
+    @Test
+    fun `dismissing the Gate C card, cancelling the device check or letting it time out is no decision, and nothing is signed`() = runTest {
+        val dismissed = SoftwareSigner()
+        val d = json(run("phone_request_decision", relay(gateC), tools(signer = dismissed, screen = Screen(null))))
+        assertEquals("declined", d.getValue("status").jsonPrimitive.content)
+        assertEquals(setOf("status"), d.keys, "no signature, no decisions")
+        assertNull(dismissed.signedMessage)
+
+        val cancelled = SoftwareSigner(cancel = true)
+        val c = json(run("phone_request_decision", relay(gateC), tools(signer = cancelled, screen = Screen(applyAll(gateC.rows)))))
+        assertEquals("declined", c.getValue("status").jsonPrimitive.content)
+        assertEquals(setOf("status"), c.keys, "a cancelled device check is no decision")
+        assertNull(cancelled.signedMessage)
+
+        val unanswered = SoftwareSigner()
+        val t = json(run("phone_request_decision", relay(gateC), tools(signer = unanswered, screen = Screen(null, wait = true))))
+        assertEquals("timeout", t.getValue("status").jsonPrimitive.content)
+        assertEquals(setOf("status"), t.keys)
+        assertNull(unanswered.signedMessage)
     }
 }
