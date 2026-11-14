@@ -9,6 +9,12 @@ android {
 
     defaultConfig {
         applicationId = "com.greenjeans.ahpclient"
+        // INTERNAL BUILD (agent/phase-a-phone-decisions only, never main): see docs/nexus-internal-build.md. A different application id
+        // and label so this build can never replace, update or be mistaken for the released Hostline. The Keystore key and the saved
+        // settings belong to the application id, so the phone must be paired again after installing it.
+        applicationIdSuffix = ".nexus"
+        resValue("string", "app_name", "Hostline (Nexus)")
+        resValue("string", "monitor_tile_name", "Hostline (Nexus)")
         minSdk = 26
         targetSdk = 36
         versionCode = 4
@@ -36,6 +42,8 @@ android {
 
     buildFeatures {
         buildConfig = true
+        // For the internal build's label (see defaultConfig).
+        resValues = true
     }
 
     // Two store flavors. `play` is the Google Play build (Pro via Play Billing).

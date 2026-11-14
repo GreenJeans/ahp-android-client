@@ -20,6 +20,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }; $env:ANDROID_HOME = $sdk
 $adb = Join-Path $sdk 'platform-tools\adb.exe'
+# The internal build's application id (app/build.gradle.kts adds ".nexus"); the test APK's id is this plus ".test".
+$appId = 'com.greenjeans.ahpclient.nexus'
 
 if ($Serial -notmatch '^emulator-\d+$' -and -not $AllowPhysical) {
     throw "'$Serial' is not an emulator. Pass -AllowPhysical only if you mean to run the tests on a real device."
@@ -36,12 +38,12 @@ try {
     $test = Join-Path $root 'app\build\outputs\apk\androidTest\play\debug\app-play-debug-androidTest.apk'
     & $adb -s $Serial install -r -t $app | Out-Null
     & $adb -s $Serial install -r -t $test | Out-Null
-    & $adb -s $Serial shell cmd package compile -m verify -f com.greenjeans.ahpclient | Out-Null
-    & $adb -s $Serial shell cmd package compile -m verify -f com.greenjeans.ahpclient.test | Out-Null
+    & $adb -s $Serial shell cmd package compile -m verify -f $appId | Out-Null
+    & $adb -s $Serial shell cmd package compile -m verify -f "$appId.test" | Out-Null
 
     $args = @('-s', $Serial, 'shell', 'am', 'instrument', '-w')
     if ($Filter) { $args += @('-e', 'class', $Filter) }
-    $args += 'com.greenjeans.ahpclient.test/androidx.test.runner.AndroidJUnitRunner'
+    $args += "$appId.test/androidx.test.runner.AndroidJUnitRunner"
     $output = & $adb @args 2>&1 | Out-String
     Write-Host $output.Trim()
 
