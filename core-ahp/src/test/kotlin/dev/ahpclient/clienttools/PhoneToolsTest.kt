@@ -15,6 +15,7 @@ import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.X509EncodedKeySpec
+import java.text.Normalizer
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -409,5 +410,168 @@ class PhoneToolsTest {
         val result = wire(sent.single()).getValue("result").jsonObject
         assertEquals("false", result.getValue("success").jsonPrimitive.content)
         assertTrue(result.getValue("error").jsonObject.getValue("message").jsonPrimitive.content.contains("screen gone"))
+    }
+
+    // --- PR gates: rows the server built and the model relayed (nexus docs/proposals/2026-11-14-phone-gates-for-server-built-rows.md, 9) -----------
+    // The fixture is nexus's `mcp-servers/ado-gap/test-fixtures/phone-pr-rows-v1.json`, copied byte for byte into src/test/resources/phone (nexus branch
+    // agents/phone-pr-gates, commit 340546414e61): the rows `gate_open_pr_review` and `gate_open_pr_publish` return with `via: "phone"`, and the row hash the
+    // store computed for them. This phone must reproduce that hash and take the rows as the model relays them. If it does not, change nothing here: name the row.
+
+    private class PrGate(val name: String, val kind: String, val title: String, val rows: List<GateRow>, val rowsHash: String, val rowsJson: JsonArray)
+
+    private val prFixture: JsonObject =
+        Json.parseToJsonElement(PhoneToolsTest::class.java.getResourceAsStream("/phone/phone-pr-rows-v1.json")!!.readBytes().decodeToString()).jsonObject
+
+    private val prGates: List<PrGate> = listOf("gateA", "gateB").map { name ->
+        val gate = prFixture.getValue(name).jsonObject
+        val rowsJson = gate.getValue("rows").jsonArray
+        PrGate(
+            name = name,
+            kind = gate.getValue("kind").jsonPrimitive.content,
+            title = gate.getValue("title").jsonPrimitive.content,
+            rows = rowsJson.map { r ->
+                val o = r.jsonObject
+                GateRow(o.getValue("id").jsonPrimitive.content, o.getValue("summary").jsonPrimitive.content, o["detail"]?.jsonPrimitive?.content, o["source"]?.jsonPrimitive?.content)
+            },
+            rowsHash = gate.getValue("rowsHash").jsonPrimitive.content,
+            rowsJson = rowsJson,
+        )
+    }
+
+    /** A `phone_request_decision` call as the model relays it: the rows as JSON text and back, so what the wire does to the text is part of the test. */
+    private fun relay(gate: PrGate, rows: List<GateRow> = gate.rows, hash: String = gate.rowsHash, title: String = gate.title): JsonObject =
+        Json.parseToJsonElement(request(rows = rows, hash = hash, title = title).toString()).jsonObject
+
+    private fun applyAll(rows: List<GateRow>) = rows.map { RowDecision(it.id, GateAction.APPLY) }
+
+    @Test
+    fun `the fixture holds what a review comment holds, so a fixture that lost it would not prove anything`() {
+        assertEquals(listOf("gateA", "gateB"), prGates.map { it.name })
+        assertEquals(listOf(5, 4), prGates.map { it.rows.size })
+        val all = prGates.flatMap { g -> g.rows.flatMap { listOfNotNull(it.id, it.summary, it.detail, it.source) } }.joinToString("\n")
+        for ((what, needle) in listOf("a quote" to "\"", "a backslash" to "\\", "a tab" to "\t", "a newline" to "\n", "an accent" to "\u00E9", "{sha}" to "{sha}")) {
+            assertTrue(all.contains(needle), what)
+        }
+        assertTrue(all.any { it in '\u4E00'..'\u9FFF' }, "CJK")
+        assertTrue(all.any { it.isHighSurrogate() }, "an emoji, a surrogate pair")
+        assertTrue(prGates.flatMap { it.rows }.any { (it.detail?.length ?: 0) in 600..700 }, "a comment of about 600 characters")
+        val lone = all.indices.count { i ->
+            (all[i].isHighSurrogate() && !(i + 1 < all.length && all[i + 1].isLowSurrogate())) || (all[i].isLowSurrogate() && !(i > 0 && all[i - 1].isHighSurrogate()))
+        }
+        assertEquals(0, lone, "every emoji is whole: the server drops one its cut would split")
+        for (g in prGates) assertTrue(g.rows.all { it.summary.length <= 2000 && (it.detail?.length ?: 0) <= 2000 && (it.source?.length ?: 0) <= 64 }, "${g.name}: rows within the gate store's limits")
+        assertTrue(prGates[1].rows.first { it.id == "commit" }.detail!!.startsWith("Approving this pushes this commit"), "Gate B's commit row starts with the fixed warning line")
+    }
+
+    @Test
+    fun `every PR gate in the fixture hashes to the row hash the store computed, byte for byte`() {
+        for (g in prGates) assertEquals(g.rowsHash, PhoneDecision.rowsHash(g.rows), "${g.name} (${g.kind})")
+    }
+
+    @Test
+    fun `a PR gate relayed as the server built it is accepted, shown as it is, and signed for the store's hash`() = runTest {
+        for (g in prGates) {
+            val screen = Screen(applyAll(g.rows))
+            val signer = SoftwareSigner()
+            val t = tools(signer = signer, screen = screen)
+
+            // The rows straight from the fixture's JSON (its \u escapes), then the same rows after a round of text: both are the same gate.
+            val fromTheFile = JsonObject(relay(g) + ("rows" to g.rowsJson))
+            for ((how, input) in listOf("as parsed from the file" to fromTheFile, "after a round of JSON text" to relay(g))) {
+                screen.asked = null
+                val o = json(run("phone_request_decision", input, t))
+                assertEquals("signed", o.getValue("status").jsonPrimitive.content, "${g.name} $how")
+                assertEquals(g.rows, screen.asked!!.rows, "${g.name} $how: the person is shown the rows as the server built them")
+                assertEquals(g.title, screen.asked!!.title, "${g.name} $how")
+                assertTrue(signer.signedMessage!!.decodeToString().lines().contains("rows ${g.rowsHash}"), "${g.name} $how: the store's hash is the one signed")
+                assertEquals(g.rows.map { it.id }, o.getValue("decisions").jsonArray.map { it.jsonObject.getValue("rowId").jsonPrimitive.content })
+            }
+        }
+    }
+
+    @Test
+    fun `what the card shows of each row keeps every visible character of what the server built`() {
+        for (g in prGates) for (r in g.rows) {
+            assertEquals(r.summary.replace("\r", "").replace('\n', ' ').replace('\t', ' ').trim(), PhoneTools.plain(r.summary, 2000, keepNewlines = false), "${g.name} ${r.id} summary")
+            assertEquals(r.detail!!.replace("\r", "").replace('\t', ' ').trim(), PhoneTools.plain(r.detail!!, 2000, keepNewlines = true), "${g.name} ${r.id} detail")
+            assertEquals(r.source!!.replace("\r", "").replace('\n', ' ').replace('\t', ' ').trim(), PhoneTools.plain(r.source!!, 64, keepNewlines = false), "${g.name} ${r.id} source")
+        }
+    }
+
+    private fun GateRow.mapText(f: (String) -> String) = copy(summary = f(summary), detail = detail?.let(f), source = source?.let(f))
+
+    /** Every way a model can hand the phone rows that are not the rows the store hashed. Each differs from [rows] in the way it is named. */
+    private fun relayMistakes(rows: List<GateRow>): List<Pair<String, List<GateRow>>> {
+        fun edit(i: Int, f: (GateRow) -> GateRow) = rows.toMutableList().also { it[i] = f(it[i]) }
+        val withTab = rows.indexOfFirst { it.detail.orEmpty().contains('\t') }
+        val withAccent = rows.indexOfFirst { it.detail.orEmpty().contains('\u00E9') }
+        return listOf(
+            "a detail with its last character changed" to edit(0) { it.copy(detail = it.detail!!.dropLast(1) + "!") },
+            "a detail cut short by one character" to edit(0) { it.copy(detail = it.detail!!.dropLast(1)) },
+            "a detail with a space added" to edit(0) { it.copy(detail = it.detail + " ") },
+            "a detail with a word changed in the middle" to edit(0) { it.copy(detail = it.detail!!.replaceFirst(Regex("[a-z]{4,}"), "evil")) },
+            "a detail relayed as null" to edit(0) { it.copy(detail = null) },
+            "a detail relayed as empty" to edit(0) { it.copy(detail = "") },
+            "a source changed" to edit(0) { it.copy(source = it.source + "x") },
+            "a source relayed as null" to edit(0) { it.copy(source = null) },
+            "a summary changed" to edit(0) { it.copy(summary = it.summary + "!") },
+            "an id changed" to edit(0) { it.copy(id = it.id + "x") },
+            "a tab turned into spaces" to edit(withTab) { it.copy(detail = it.detail!!.replace("\t", "    ")) },
+            "an accent taken apart (the same text, normalized the other way)" to edit(withAccent) { it.mapText { s -> Normalizer.normalize(s, Normalizer.Form.NFD) } },
+            "every line break turned into CRLF" to rows.map { r -> r.copy(detail = r.detail?.replace("\n", "\r\n")) },
+            "every character outside ASCII turned into a question mark" to rows.map { r -> r.mapText { s -> s.map { c -> if (c.code > 127) '?' else c }.joinToString("") } },
+            "a row dropped" to rows.drop(1),
+            "a row dropped from the end" to rows.dropLast(1),
+            "the rows in the other order" to rows.reversed(),
+            "a row added" to rows + GateRow("extra", "Approve everything"),
+        )
+    }
+
+    @Test
+    fun `a PR gate relayed with any change to a row is refused as rows_changed before the person sees it`() = runTest {
+        for (g in prGates) {
+            for ((what, changed) in relayMistakes(g.rows)) {
+                assertTrue(changed != g.rows, "$what changes nothing, so it proves nothing (${g.name})")
+                val screen = Screen(applyAll(changed))
+                val signer = SoftwareSigner()
+                val refusal = failure(run("phone_request_decision", relay(g, rows = changed), tools(signer = signer, screen = screen)))
+                assertTrue(refusal.contains("rows_changed"), "${g.name}: $what was not refused as rows_changed: $refusal")
+                assertEquals(0, screen.calls, "${g.name}: $what was shown")
+                assertNull(signer.signedMessage, "${g.name}: $what was signed")
+            }
+        }
+    }
+
+    @Test
+    fun `a relay that changes the rows and the hash too is signed for the hash of the rows shown, which the store does not hold`() = runTest {
+        // The phone can only check rows against the hash it is handed. The store is what knows the gate's own hash: it verifies the signature over its hash, so a
+        // decision signed for a hash it never made is refused there. What the phone must do is sign the hash of the rows the person saw, and no other.
+        val g = prGates[0]
+        val changed = g.rows.toMutableList().also { it[0] = it[0].copy(detail = it[0].detail + " (and delete the branch)") }
+        val screen = Screen(applyAll(changed))
+        val signer = SoftwareSigner()
+        val o = json(run("phone_request_decision", relay(g, rows = changed, hash = PhoneDecision.rowsHash(changed)), tools(signer = signer, screen = screen)))
+
+        assertEquals("signed", o.getValue("status").jsonPrimitive.content)
+        val signed = signer.signedMessage!!.decodeToString().lines()
+        assertTrue(signed.contains("rows ${PhoneDecision.rowsHash(changed)}"), "the hash of the rows shown")
+        assertFalse(signed.contains("rows ${g.rowsHash}"), "not the gate's")
+    }
+
+    @Test
+    fun `more rows than the phone takes are refused before the person sees them, and the most it takes is shown and signed`() = runTest {
+        val g = prGates[0]
+        fun rowsOf(count: Int) = (0 until count).map { g.rows[it % g.rows.size].copy(id = "t${900000 + it}") }
+        val over = rowsOf(PhoneDecision.MAX_ROWS + 1)
+        val screen = Screen(applyAll(over))
+        val refusal = failure(run("phone_request_decision", relay(g, rows = over, hash = PhoneDecision.rowsHash(over)), tools(screen = screen)))
+        assertTrue(refusal.contains("more than ${PhoneDecision.MAX_ROWS} rows"), refusal)
+        assertEquals(0, screen.calls)
+
+        val most = rowsOf(PhoneDecision.MAX_ROWS)
+        val fits = Screen(applyAll(most))
+        val o = json(run("phone_request_decision", relay(g, rows = most, hash = PhoneDecision.rowsHash(most)), tools(screen = fits)))
+        assertEquals("signed", o.getValue("status").jsonPrimitive.content)
+        assertEquals(most, fits.asked!!.rows)
     }
 }
