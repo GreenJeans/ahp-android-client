@@ -802,6 +802,43 @@ class AccessibilityTest {
         cardCheck()
     }
 
+    /**
+     * Rows the way the PR gates build them (PrShapedRows: long, awkward text and a 64-character source) at the largest text, in both themes, at the top and at
+     * the last row, and then with every row decided and Submit offered. This is the structure check (touch targets, labels, order); that the text is legible
+     * in each theme is asserted in DecisionCardTest, because the contrast check here does not see text painted in the background colour.
+     */
+    private fun theDecisionCardOfAPrGateChecksAtTheLargestText(rows: List<GateRow>, gateId: String) {
+        val request = PrShapedRows.request(rows, gateId = gateId)
+        var dark by mutableStateOf(false)
+        rule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                AhpTheme(dark) { DecisionCard(request, onSubmit = {}, onDismiss = {}) }
+            }
+        }
+        fun cardCheck() = rule.onNodeWithTag("decision_card").tryPerformAccessibilityChecks()
+
+        for (theme in listOf(false, true)) {
+            dark = theme
+            rule.waitForIdle()
+            cardCheck()
+            rule.onNodeWithTag("decision_text_${rows.last().id}").performScrollTo()
+            cardCheck()
+        }
+        rows.forEach { rule.onNodeWithTag("decision_${it.id}_apply").performScrollTo().performClick() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("decision_submit").assertIsEnabled()
+        cardCheck()
+    }
+
+    @Test
+    fun theDecisionCardWithTwentyPrShapedRowsInBothThemesAtTheLargestText() =
+        theDecisionCardOfAPrGateChecksAtTheLargestText(PrShapedRows.gateA(), "g-0123456789abcdef")
+
+    @Test
+    fun theDecisionCardWithAGateBInBothThemesAtTheLargestText() =
+        theDecisionCardOfAPrGateChecksAtTheLargestText(PrShapedRows.gateB(), "g-0123456789abcdee")
+
     /** A check that can never fail proves nothing, so this feeds it a screen with a defect and expects it to object. */
     @Test
     fun theCheckerItselfCatchesADefect() {

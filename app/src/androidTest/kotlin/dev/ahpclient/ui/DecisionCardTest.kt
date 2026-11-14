@@ -1,7 +1,14 @@
 package dev.ahpclient.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
@@ -11,6 +18,10 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -19,12 +30,21 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.ahpclient.clienttools.ClientTool
+import dev.ahpclient.clienttools.ClientToolResult
 import dev.ahpclient.clienttools.DecisionInbox
+import dev.ahpclient.clienttools.PhoneTools
+import dev.ahpclient.clienttools.Presence
+import dev.ahpclient.clienttools.PresenceReading
 import dev.ahpclient.phone.DecisionDraft
+import dev.ahpclient.phone.DeviceSigner
 import dev.ahpclient.phone.GateAction
 import dev.ahpclient.phone.GateRow
+import dev.ahpclient.phone.PhoneDecider
 import dev.ahpclient.phone.PhoneDecision
 import dev.ahpclient.phone.PhoneDecisionRequest
 import dev.ahpclient.phone.RowDecision
@@ -34,6 +54,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -390,6 +413,211 @@ class DecisionCardTest {
         rule.onNodeWithTag("decision_dismiss").assertIsDisplayed()
     }
 
+    // --- PR gates: rows the server built and the model relayed (Gate A and Gate B) ----------------------------------------
+    // nexus docs/proposals/2026-11-14-phone-gates-for-server-built-rows.md, 6 and 9. The design needs no card change, so these pin what the card already has to
+    // do for rows of that shape. The rows are hand-made (PrShapedRows); the JVM side (PhoneToolsTest) holds the export from ado-gap.
+
+    @Composable
+    private fun AtTheLargestText(content: @Composable () -> Unit) {
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f), content = content)
+    }
+
+    private fun showAtTheLargestText(request: PhoneDecisionRequest, dark: Boolean) {
+        rule.setContent { AtTheLargestText { AhpTheme(dark) { DecisionCard(request, onSubmit = { submitted += it }, onDismiss = { dismissed++ }) } } }
+    }
+
+    private fun textLayoutOf(node: SemanticsNode): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        val read = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action
+        assertTrue("a text node can say how it was laid out", read != null && read(results))
+        return results.single()
+    }
+
+    /** WCAG contrast ratio of two opaque colours: 1 is none, 21 is black on white. */
+    private fun contrast(a: Color, b: Color): Double {
+        val la = a.luminance().toDouble()
+        val lb = b.luminance().toDouble()
+        return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
+    }
+
+    /** The colour row [index]'s tile is painted in, read off the screen (the most common pixel of its small "Item n of N" label), not taken from the theme. */
+    private fun tileColorOf(rows: List<GateRow>, index: Int): Color {
+        val label = rule.onNode(hasText("Item ${index + 1} of ${rows.size}") and hasAnyAncestor(hasTestTag("decision_row_${rows[index].id}")), useUnmergedTree = true)
+        label.performScrollTo()
+        val image = label.captureToImage()
+        val pixels = IntArray(image.width * image.height).also { image.readPixels(it) }
+        return Color(pixels.groupBy { it }.maxByOrNull { it.value.size }!!.key)
+    }
+
+    /**
+     * The text [expected] on row [rowId]: found whole (not a prefix of something longer), scrolled to, on screen, not cut by its own layout (no ellipsis,
+     * nothing clipped), and legible: painted in a colour that has at least [MIN_CONTRAST] against the [tile] it sits on. The row is named because a source,
+     * like an author, can repeat from one row to the next.
+     */
+    private fun assertShownInFull(rowId: String, expected: String, what: String, tile: Color) {
+        val node = rule.onNode(hasText(expected) and hasAnyAncestor(hasTestTag("decision_row_$rowId")), useUnmergedTree = true)
+        node.assertExists("the $what of row $rowId is not shown as the whole text (${expected.length} characters, starting: ${expected.take(40)})")
+        node.performScrollTo().assertIsDisplayed()
+        val layout = textLayoutOf(node.fetchSemanticsNode())
+        assertEquals("the $what of row $rowId is not the whole text", expected, layout.layoutInput.text.text)
+        // Cut off means too few lines for the text (maxLines, a height limit) or an ellipsis. didOverflowWidth is no signal of it: the layout is as wide as its
+        // text and the paragraph as wide as its constraint, so it reads true for any line shorter than the row.
+        val ellipsized = (0 until layout.lineCount).any { layout.isLineEllipsized(it) }
+        assertFalse("the $what of row $rowId is cut off by its layout (height overflow ${layout.didOverflowHeight}, ellipsis $ellipsized, ${layout.lineCount} lines)", layout.didOverflowHeight || ellipsized)
+        val ratio = contrast(layout.layoutInput.style.color, tile)
+        assertTrue("the $what of row $rowId is hard to read: contrast ${"%.1f".format(ratio)} to 1, ${layout.layoutInput.style.color} on $tile", ratio >= MIN_CONTRAST)
+    }
+
+    private fun assertEveryRowIsShownInFull(rows: List<GateRow>) {
+        val tile = tileColorOf(rows, 0)
+        rows.forEachIndexed { index, row ->
+            assertShownInFull(row.id, PrShapedRows.shownSummary(row), "summary", tile)
+            assertShownInFull(row.id, PrShapedRows.shownDetail(row), "detail", tile)
+            assertShownInFull(row.id, PrShapedRows.shownSource(row), "source", tile)
+            rule.onNodeWithTag("decision_text_${row.id}").assertTextContains("Item ${index + 1} of ${rows.size}", substring = true)
+        }
+    }
+
+    @Test
+    fun theHandMadePrRowsReallyAreAsAwkwardAsTheyAreMeantToBe() {
+        val rows = PrShapedRows.gateA()
+        val text = rows.joinToString("\n") { it.summary + "\n" + it.detail + "\n" + it.source }
+
+        assertEquals(20, rows.size)
+        assertEquals(rows.size, rows.map { it.id }.toSet().size)
+        assertTrue("a detail of the server's 600 characters and more", rows.count { it.detail.orEmpty().length > 600 } >= 18)
+        assertTrue("a detail on the store's limit", rows.any { it.detail.orEmpty().length == PrShapedRows.DETAIL_LIMIT })
+        assertTrue("a source on the store's limit", rows.any { it.source.orEmpty().length == PrShapedRows.SOURCE_LIMIT })
+        assertTrue("none over the store's limits", rows.all { it.detail.orEmpty().length <= PrShapedRows.DETAIL_LIMIT && it.source.orEmpty().length <= PrShapedRows.SOURCE_LIMIT })
+        assertTrue("a comment cut by the server", text.contains("...[truncated]"))
+        for ((name, needle) in listOf("a quote" to "\"", "a backslash" to "\\", "a newline" to "\n", "a tab" to "\t", "a carriage return" to "\r", "an accent" to "\u00E9", "an emoji" to "\uD83D\uDE00", "a zero width joiner" to "\u200D")) {
+            assertTrue(name, text.contains(needle))
+        }
+        assertTrue("a row whose cut leaves half an emoji", rows.any { r -> r.detail.orEmpty().let { d -> d.indices.any { d[it].isHighSurrogate() && (it == d.lastIndex || !d[it + 1].isLowSurrogate()) } } })
+        assertTrue("every row hashes to 64 hex", PhoneDecision.rowsHash(rows).matches(Regex("^[0-9a-f]{64}$")))
+        assertEquals(listOf("commit", "t4101", "t4102", "t4103", "requeue"), PrShapedRows.gateB().map { it.id })
+    }
+
+    private fun everyPrRowIsShownInFullAtTheLargestText(dark: Boolean) {
+        val rows = PrShapedRows.gateA()
+        showAtTheLargestText(PrShapedRows.request(rows), dark)
+
+        rule.onNodeWithTag("decision_count").assertTextContains("20 items", substring = true)
+        assertEveryRowIsShownInFull(rows)
+    }
+
+    @Test
+    fun twentyPrShapedRowsAreShownInFullAtTheLargestTextInTheLightTheme() = everyPrRowIsShownInFullAtTheLargestText(dark = false)
+
+    @Test
+    fun twentyPrShapedRowsAreShownInFullAtTheLargestTextInTheDarkTheme() = everyPrRowIsShownInFullAtTheLargestText(dark = true)
+
+    @Test
+    fun aGateBIsShownInFullToo() {
+        val rows = PrShapedRows.gateB()
+        showAtTheLargestText(PrShapedRows.request(rows, title = "PR 1234: publish", gateId = "g-0123456789abcdee"), dark = false)
+
+        assertEveryRowIsShownInFull(rows)
+        rule.onNodeWithTag("decision_text_commit").performScrollTo().assertTextContains("Approving this pushes this commit", substring = true)
+    }
+
+    @Test
+    fun theLastOfTwentyPrShapedRowsCanBeReachedDecidedAndConfirmed() {
+        val rows = PrShapedRows.gateA()
+        showAtTheLargestText(PrShapedRows.request(rows), dark = false)
+
+        rows.forEachIndexed { index, row ->
+            rule.onNodeWithTag("decision_submit").assertIsNotEnabled()
+            choose(row.id, if (index % 2 == 0) GateAction.APPLY else GateAction.SKIP)
+        }
+
+        rule.onNodeWithTag("decision_status").assertTextContains("Every item is decided", substring = true)
+        rule.onNodeWithTag("decision_submit").assertIsDisplayed().assertIsEnabled().performClick()
+        assertEquals(rows.map { it.id }, submitted.single().map { it.rowId })
+        assertEquals(rows.indices.map { if (it % 2 == 0) GateAction.APPLY else GateAction.SKIP }, submitted.single().map { it.action })
+        assertEquals(0, dismissed)
+    }
+
+    /** Counts how often it is asked to sign. It is never asked when the card is left without a decision. */
+    private class CountingSigner : DeviceSigner {
+        override val publicKeySpki: ByteArray = ByteArray(91) { 7 }
+        var signs = 0
+
+        override suspend fun sign(message: ByteArray): ByteArray? {
+            signs++
+            return ByteArray(64) { 1 }
+        }
+    }
+
+    private fun phoneRequestDecision(inbox: DecisionInbox, signer: DeviceSigner): ClientTool =
+        PhoneTools(
+            presence = { PresenceReading(Presence.AWAY, System.currentTimeMillis()) },
+            notifier = { _, _, _ -> true },
+            prompter = inbox,
+            decider = PhoneDecider(signer),
+            canSign = { true },
+        ).tools().first { it.name == "phone_request_decision" }
+
+    /**
+     * Twenty PR-shaped rows through the whole tool, with every one of them decided, which is the case a Back or a Dismiss that wrongly counted as a Submit would
+     * show: the card is left, and the tool must answer `declined` with nothing signed.
+     */
+    private fun leavingAFullyDecidedGateAnswersNothingAndSignsNothing(leave: () -> Unit) {
+        val rows = PrShapedRows.gateA()
+        val inbox = DecisionInbox()
+        val signer = CountingSigner()
+        rule.setContent { AtTheLargestText { AhpTheme(false) { DecisionCardHost(inbox) } } }
+        val result = CoroutineScope(Dispatchers.Default).async { phoneRequestDecision(inbox, signer).run(PrShapedRows.relayed(rows)) }
+        rule.waitUntil(10_000) { rule.onAllNodesWithTagCount("decision_card") == 1 }
+        rows.forEach { choose(it.id, GateAction.APPLY) }
+        rule.onNodeWithTag("decision_submit").assertIsEnabled()
+
+        leave()
+
+        val outcome = runBlocking { withTimeout(10_000) { result.await() } }
+        val answer = Json.parseToJsonElement((outcome as ClientToolResult.Success).text).jsonObject
+        assertEquals("declined", answer.getValue("status").jsonPrimitive.content)
+        assertNull("no signature came back", answer["signature"])
+        assertEquals("nothing was signed", 0, signer.signs)
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagCount("decision_card") == 0 }
+    }
+
+    @Test
+    fun dismissingTwentyFullyDecidedPrShapedRowsAnswersNothingAndSignsNothing() =
+        leavingAFullyDecidedGateAnswersNothingAndSignsNothing { rule.onNodeWithTag("decision_dismiss").performClick() }
+
+    @Test
+    fun backOutOfTwentyFullyDecidedPrShapedRowsAnswersNothingAndSignsNothing() =
+        leavingAFullyDecidedGateAnswersNothingAndSignsNothing {
+            waitForTheCardsWindowToHaveFocus()
+            Espresso.pressBack()
+            rule.waitForIdle()
+        }
+
+    @Test
+    fun submittingTwentyPrShapedRowsReachesTheSignerOnceAndOnlyThen() {
+        val rows = PrShapedRows.gateA()
+        val inbox = DecisionInbox()
+        val signer = CountingSigner()
+        rule.setContent { AtTheLargestText { AhpTheme(false) { DecisionCardHost(inbox) } } }
+        val result = CoroutineScope(Dispatchers.Default).async { phoneRequestDecision(inbox, signer).run(PrShapedRows.relayed(rows)) }
+        rule.waitUntil(10_000) { rule.onAllNodesWithTagCount("decision_card") == 1 }
+        rows.forEach { choose(it.id, GateAction.SKIP) }
+        assertEquals("deciding signs nothing", 0, signer.signs)
+
+        rule.onNodeWithTag("decision_submit").performClick()
+
+        val answer = Json.parseToJsonElement((runBlocking { withTimeout(10_000) { result.await() } } as ClientToolResult.Success).text).jsonObject
+        assertEquals("signed", answer.getValue("status").jsonPrimitive.content)
+        assertEquals(1, signer.signs)
+    }
+
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTagCount(tag: String): Int =
         onAllNodes(androidx.compose.ui.test.hasTestTag(tag)).fetchSemanticsNodes(atLeastOneRootRequired = false).size
+
+    private companion object {
+        /** WCAG AA for text of this size. */
+        const val MIN_CONTRAST = 4.5
+    }
 }
