@@ -807,8 +807,8 @@ class AccessibilityTest {
      * the last row, and then with every row decided and Submit offered. This is the structure check (touch targets, labels, order); that the text is legible
      * in each theme is asserted in DecisionCardTest, because the contrast check here does not see text painted in the background colour.
      */
-    private fun theDecisionCardOfAPrGateChecksAtTheLargestText(rows: List<GateRow>, gateId: String) {
-        val request = PrShapedRows.request(rows, gateId = gateId)
+    private fun theDecisionCardOfAPrGateChecksAtTheLargestText(rows: List<GateRow>, gateId: String, title: String = "PR 1234: ${rows.size} review threads") {
+        val request = PrShapedRows.request(rows, title = title, gateId = gateId)
         var dark by mutableStateOf(false)
         rule.setContent {
             val density = LocalDensity.current
@@ -838,6 +838,10 @@ class AccessibilityTest {
     @Test
     fun theDecisionCardWithAGateBInBothThemesAtTheLargestText() =
         theDecisionCardOfAPrGateChecksAtTheLargestText(PrShapedRows.gateB(), "g-0123456789abcdee")
+
+    @Test
+    fun theDecisionCardWithTwentyGateCRowsInBothThemesAtTheLargestText() =
+        theDecisionCardOfAPrGateChecksAtTheLargestText(GateCShapedRows.rows(), "g-0123456789abcdef", GateCShapedRows.TITLE)
 
     /** A check that can never fail proves nothing, so this feeds it a screen with a defect and expects it to object. */
     @Test

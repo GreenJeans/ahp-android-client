@@ -55,6 +55,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -563,12 +565,15 @@ class DecisionCardTest {
      * Twenty PR-shaped rows through the whole tool, with every one of them decided, which is the case a Back or a Dismiss that wrongly counted as a Submit would
      * show: the card is left, and the tool must answer `declined` with nothing signed.
      */
-    private fun leavingAFullyDecidedGateAnswersNothingAndSignsNothing(leave: () -> Unit) {
-        val rows = PrShapedRows.gateA()
+    private fun leavingAFullyDecidedGateAnswersNothingAndSignsNothing(
+        rows: List<GateRow> = PrShapedRows.gateA(),
+        title: String = "PR 1234: ${rows.size} review threads",
+        leave: () -> Unit,
+    ) {
         val inbox = DecisionInbox()
         val signer = CountingSigner()
         rule.setContent { AtTheLargestText { AhpTheme(false) { DecisionCardHost(inbox) } } }
-        val result = CoroutineScope(Dispatchers.Default).async { phoneRequestDecision(inbox, signer).run(PrShapedRows.relayed(rows)) }
+        val result = CoroutineScope(Dispatchers.Default).async { phoneRequestDecision(inbox, signer).run(PrShapedRows.relayed(rows, title)) }
         rule.waitUntil(10_000) { rule.onAllNodesWithTagCount("decision_card") == 1 }
         rows.forEach { choose(it.id, GateAction.APPLY) }
         rule.onNodeWithTag("decision_submit").assertIsEnabled()
@@ -612,6 +617,167 @@ class DecisionCardTest {
         assertEquals("signed", answer.getValue("status").jsonPrimitive.content)
         assertEquals(1, signer.signs)
     }
+
+    // --- Gate C: the merge-conflict gate (nexus design 10.2) ----------------------------------------------------------------------------------------------
+    // The person applies or skips each file. A semantic file says in its text that it needs their own resolution in chat; a long excerpt is cut at the row limit and
+    // ends in a fixed marker line. The design needs no card change (and no abort button or note field), so these pin what the card already has to do for rows of that
+    // shape. The rows are hand-made (GateCShapedRows); the JVM side (PhoneToolsTest) holds the export from ado-gap.
+
+    @Test
+    fun theHandMadeGateCRowsReallyAreWhatTheyAreMeantToBe() {
+        val rows = GateCShapedRows.rows()
+        val text = rows.joinToString("\n") { it.summary + "\n" + it.detail + "\n" + it.source }
+
+        assertEquals(20, rows.size)
+        assertEquals(rows.size, rows.map { it.id }.toSet().size)
+        assertTrue("none over the store's limits", rows.all { it.summary.length <= 2000 && it.detail.orEmpty().length <= GateCShapedRows.DETAIL_LIMIT && it.source.orEmpty().length <= 64 })
+
+        val cut = rows.filter { GateCShapedRows.MARKER.containsMatchIn(it.detail.orEmpty()) }
+        assertTrue("at least four excerpts cut at the limit", cut.size >= 4)
+        for (row in cut) {
+            assertTrue("${row.id}: the marker line is the last line", GateCShapedRows.MARKER.matches(row.detail!!.lines().last()))
+            assertTrue("${row.id}: cut at the limit, not far short of it (${row.detail!!.length})", row.detail!!.length in 1900..GateCShapedRows.DETAIL_LIMIT)
+            assertTrue("${row.id}: a regenerate file", row.summary.startsWith("regenerate: "))
+        }
+        assertTrue("a regenerate file whose excerpt is shown whole", rows.any { it.summary.startsWith("regenerate: ") && it !in cut })
+
+        val semantic = rows.filter { it.summary.startsWith("semantic: ") }
+        assertTrue("at least four semantic files", semantic.size >= 4)
+        for (row in semantic) {
+            assertTrue("${row.id}: the fixed line ends its summary", row.summary.endsWith("\n${GateCShapedRows.SEMANTIC_LINE}"))
+            assertFalse("${row.id}: no excerpt", row.detail!!.contains("<<<<<<<"))
+        }
+        assertTrue("only a semantic file carries that line", rows.filter { it.summary.contains(GateCShapedRows.SEMANTIC_LINE) } == semantic)
+        assertTrue("every other row carries the agent's proposal", (rows - semantic.toSet()).all { it.summary.contains("\nThe agent proposes: ") })
+
+        for ((name, needle) in listOf("a quote" to "\"", "a backslash" to "\\", "a tab" to "\t", "a carriage return" to "\r", "an accent" to "\u00E9", "an emoji" to "\uD83D\uDE00")) {
+            assertTrue(name, text.contains(needle))
+        }
+        assertTrue("CJK", text.any { it in '\u4E00'..'\u9FFF' })
+        assertTrue("every row hashes to 64 hex", PhoneDecision.rowsHash(rows).matches(Regex("^[0-9a-f]{64}$")))
+    }
+
+    private fun everyGateCRowIsShownInFullAtTheLargestText(dark: Boolean) {
+        val rows = GateCShapedRows.rows()
+        showAtTheLargestText(PrShapedRows.request(rows, title = GateCShapedRows.TITLE), dark)
+
+        rule.onNodeWithTag("decision_count").assertTextContains("20 items", substring = true)
+        assertEveryRowIsShownInFull(rows)
+    }
+
+    @Test
+    fun twentyGateCRowsAreShownInFullAtTheLargestTextInTheLightTheme() = everyGateCRowIsShownInFullAtTheLargestText(dark = false)
+
+    @Test
+    fun twentyGateCRowsAreShownInFullAtTheLargestTextInTheDarkTheme() = everyGateCRowIsShownInFullAtTheLargestText(dark = true)
+
+    /** The text on row [rowId] that is exactly [expected], as the layout has it. A row whose text was changed or cut has no such node, and the test fails there. */
+    private fun shownTextOf(rowId: String, expected: String): String {
+        val node = rule.onNode(hasText(expected) and hasAnyAncestor(hasTestTag("decision_row_$rowId")), useUnmergedTree = true)
+        node.assertExists("row $rowId does not show the whole text (${expected.length} characters, starting: ${expected.take(40)})")
+        node.performScrollTo().assertIsDisplayed()
+        return textLayoutOf(node.fetchSemanticsNode()).layoutInput.text.text
+    }
+
+    @Test
+    fun aCutExcerptShowsItsMarkerLineLastAndASemanticFileShowsItsLineLast() {
+        val rows = GateCShapedRows.rows()
+        showAtTheLargestText(PrShapedRows.request(rows, title = GateCShapedRows.TITLE), dark = false)
+
+        var cut = 0
+        var semantic = 0
+        for (row in rows) {
+            if (GateCShapedRows.MARKER.containsMatchIn(row.detail.orEmpty())) {
+                cut++
+                val shown = shownTextOf(row.id, PrShapedRows.shownDetail(row))
+                assertTrue("row ${row.id}: the marker line is what is shown last: ...${shown.takeLast(70)}", GateCShapedRows.MARKER.matches(shown.lines().last()))
+            }
+            if (row.summary.startsWith("semantic: ")) {
+                semantic++
+                val shown = shownTextOf(row.id, PrShapedRows.shownSummary(row))
+                assertTrue("row ${row.id}: the line that says it needs the person's own resolution is shown last: ...${shown.takeLast(100)}", shown.endsWith(GateCShapedRows.SEMANTIC_LINE))
+            }
+        }
+        assertTrue("the cut excerpts and the semantic files were really checked ($cut, $semantic)", cut >= 4 && semantic >= 4)
+    }
+
+    /** Records what it is asked to sign. With [cancel] it is the device check the person backs out of: it is asked, and answers nothing. */
+    private class RecordingSigner(private val cancel: Boolean = false) : DeviceSigner {
+        override val publicKeySpki: ByteArray = ByteArray(91) { 7 }
+        var signs = 0
+        var message: String? = null
+
+        override suspend fun sign(message: ByteArray): ByteArray? {
+            signs++
+            if (cancel) return null
+            this.message = message.decodeToString()
+            return ByteArray(64) { 1 }
+        }
+    }
+
+    /** A Gate C through the whole tool (the card, the inbox, the tool, the decider and [signer]): every file decided as [words] say, then Submit. Returns the tool's answer. */
+    private fun decideGateCAndSubmit(rows: List<GateRow>, signer: DeviceSigner, words: List<String>): JsonObject {
+        val inbox = DecisionInbox()
+        rule.setContent { AtTheLargestText { AhpTheme(false) { DecisionCardHost(inbox) } } }
+        val result = CoroutineScope(Dispatchers.Default).async { phoneRequestDecision(inbox, signer).run(PrShapedRows.relayed(rows, GateCShapedRows.TITLE)) }
+        rule.waitUntil(10_000) { rule.onAllNodesWithTagCount("decision_card") == 1 }
+        rule.onNodeWithTag("decision_count").assertTextContains("${rows.size} items", substring = true)
+        rows.forEachIndexed { index, row ->
+            rule.onNodeWithTag("decision_submit").assertIsNotEnabled()
+            choose(row.id, if (words[index] == "apply") GateAction.APPLY else GateAction.SKIP)
+        }
+        rule.onNodeWithTag("decision_status").assertTextContains("Every item is decided", substring = true)
+        rule.onNodeWithTag("decision_submit").assertIsEnabled().performClick()
+        return Json.parseToJsonElement((runBlocking { withTimeout(10_000) { result.await() } } as ClientToolResult.Success).text).jsonObject
+    }
+
+    @Test
+    fun aSignedGateCCarriesApplyOrSkipForEachFileExactlyAsChosenAndNothingElse() {
+        val rows = GateCShapedRows.rows()
+        // Apply on every third file, skip on the rest. That includes Apply on a semantic file: the card never learns a gate's kind, so it carries the choice and the
+        // server's gate_check_pr_merge is what refuses it.
+        val words = rows.indices.map { if (it % 3 == 0) "apply" else "skip" }
+        assertTrue("the choices include Apply on a semantic file", rows.indices.any { rows[it].summary.startsWith("semantic: ") && words[it] == "apply" })
+        assertTrue("the choices include Skip on a regenerate file", rows.indices.any { rows[it].summary.startsWith("regenerate: ") && words[it] == "skip" })
+        val signer = RecordingSigner()
+
+        val answer = decideGateCAndSubmit(rows, signer, words)
+
+        assertEquals("signed", answer.getValue("status").jsonPrimitive.content)
+        val decisions = answer.getValue("decisions").jsonArray.map { it.jsonObject }
+        assertEquals(rows.map { it.id }.zip(words), decisions.map { it.getValue("rowId").jsonPrimitive.content to it.getValue("action").jsonPrimitive.content })
+        assertTrue("a Gate C decision carries no note", decisions.none { it.containsKey("note") })
+        assertEquals("the device check was asked for once", 1, signer.signs)
+        val lines = signer.message!!.lines()
+        rows.forEachIndexed { index, row -> assertTrue("the signed line for ${row.id} is '${row.id} TAB ${words[index]} TAB'", lines.contains("${row.id}\t${words[index]}\t")) }
+        assertEquals("one signed line for each file", rows.size, lines.count { line -> rows.any { line.startsWith(it.id + "\t") } })
+        assertTrue("the hash of the rows the person saw is the one signed", lines.contains("rows ${PhoneDecision.rowsHash(rows)}"))
+    }
+
+    @Test
+    fun cancellingTheDeviceCheckOnAGateCIsNoDecisionAndSignsNothing() {
+        val rows = GateCShapedRows.rows()
+        val signer = RecordingSigner(cancel = true)
+
+        val answer = decideGateCAndSubmit(rows, signer, rows.map { "apply" })
+
+        assertEquals("declined", answer.getValue("status").jsonPrimitive.content)
+        assertEquals("no signature and no decisions came back", setOf("status"), answer.keys)
+        assertEquals("the device check was asked for once", 1, signer.signs)
+        assertNull("nothing was signed", signer.message)
+    }
+
+    @Test
+    fun dismissingTwentyFullyDecidedGateCRowsAnswersNothingAndSignsNothing() =
+        leavingAFullyDecidedGateAnswersNothingAndSignsNothing(GateCShapedRows.rows(), GateCShapedRows.TITLE) { rule.onNodeWithTag("decision_dismiss").performClick() }
+
+    @Test
+    fun backOutOfTwentyFullyDecidedGateCRowsAnswersNothingAndSignsNothing() =
+        leavingAFullyDecidedGateAnswersNothingAndSignsNothing(GateCShapedRows.rows(), GateCShapedRows.TITLE) {
+            waitForTheCardsWindowToHaveFocus()
+            Espresso.pressBack()
+            rule.waitForIdle()
+        }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTagCount(tag: String): Int =
         onAllNodes(androidx.compose.ui.test.hasTestTag(tag)).fetchSemanticsNodes(atLeastOneRootRequired = false).size
