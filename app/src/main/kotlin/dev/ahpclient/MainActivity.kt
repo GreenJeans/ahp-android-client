@@ -79,6 +79,7 @@ class MainActivity : FragmentActivity() {
                 alerts = FinishedAlertsUi(finishedWatch, monitorEnabled, container::setWatchAll, container::setWatched),
                 sessionRequests = sessionRequests,
                 quickReplyProvider = container.quickReplyProvider,
+                githubBuild = BuildConfig.GITHUB_BUILD,
             )
         }
     }

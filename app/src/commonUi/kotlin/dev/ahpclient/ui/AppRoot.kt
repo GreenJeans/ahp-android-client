@@ -25,7 +25,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.microsoft.agenthostprotocol.generated.RootState
 import com.microsoft.agenthostprotocol.generated.SessionState
 import com.microsoft.agenthostprotocol.generated.SessionSummary
-import dev.ahpclient.BuildConfig
 import dev.ahpclient.ai.QuickReplyController
 import dev.ahpclient.app.AppController
 import dev.ahpclient.app.AppState
@@ -78,6 +77,8 @@ fun AppRoot(
     /** How many notification taps asked for a session; each one closes the side menu, even when that session is already open. */
     sessionRequests: Int = 0,
     quickReplyProvider: QuickReplyController? = null,
+    /** True in the Android GitHub flavor, where Pro is included. Passed in because this file is shared with iOS, which has no `BuildConfig`. */
+    githubBuild: Boolean = false,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     val catalog by controller.hosts.collectAsStateWithLifecycle()
@@ -92,7 +93,7 @@ fun AppRoot(
                     AppState.Restoring -> Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).testTag("restoring"), contentAlignment = Alignment.Center) { Busy("Loading…") }
                     is AppState.SignedOut -> SignInScreen(current, controller::signIn, controller::cancelSignIn, onOpenGitHub, onCopyCode, onUseDirect = controller::useDirectHosts, onTryDemo = controller::openDemoWorkspace)
                     // One call for both, so that going from the host list to a host (and back) keeps the menu, and the sheet over it, as they are.
-                    AppState.Hosts, is AppState.Connected -> Shell(controller, ui, catalog, current as? AppState.Connected, monitorEnabled, notificationsAllowed, onMonitorChange, alerts, sessionRequests, quickReplyProvider, onOpenGitHub, onCopyCode)
+                    AppState.Hosts, is AppState.Connected -> Shell(controller, ui, catalog, current as? AppState.Connected, monitorEnabled, notificationsAllowed, onMonitorChange, alerts, sessionRequests, quickReplyProvider, onOpenGitHub, onCopyCode, githubBuild)
                 }
             }
         }
@@ -122,6 +123,7 @@ private fun Shell(
     quickReplyProvider: QuickReplyController? = null,
     onOpenGitHub: (String) -> Unit = {},
     onCopyCode: (String) -> Unit = {},
+    githubBuild: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val platformUi = rememberPlatformUiActions()
@@ -425,7 +427,7 @@ private fun Shell(
                         }
                     },
                     proUnlocked = proUnlocked,
-                    githubBuild = BuildConfig.GITHUB_BUILD,
+                    githubBuild = githubBuild,
                     onPurchasePro = controller::purchasePro,
                     onRestorePro = controller::restorePro,
                     onDebugProChange = if (platformUi.isDebuggable) {
