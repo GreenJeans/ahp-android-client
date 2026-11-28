@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && if git diff --name-only HEAD 2>/dev/null | grep -q '\\.kt$'; then ./gradlew :core-ahp:test --console=plain -q || exit 2; fi"
+          }
+        ]
+      }
+    ]
+  }
+}
