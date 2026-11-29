@@ -126,6 +126,10 @@ internal class HostScript(
     val automations: String? = null,
     /** What the automation catalogue reports, as the state JSON. The reply names it `ahp-automations:`, as VS Code does. */
     val automationsState: String = """{"entries":[]}""",
+    /** The `config` the root snapshot in `initialize` carries (schema and values), as JSON; null for the fixture's own. */
+    val rootConfig: String? = null,
+    /** Replaces the reply to a `subscribe` on `ahp-root://`; returning null is a host that never answers. No function is a fresh root snapshot carrying [rootConfig]. */
+    val onRootSubscribe: ((id: Long?) -> String?)? = null,
 ) {
     fun reply(method: String, id: Long?, params: JsonObject): String? = when (method) {
         "initialize" -> initializeReply(id, params)
@@ -162,13 +166,25 @@ internal class HostScript(
 
     /** Puts the scripted terminal catalogue into the root snapshot, when there is one. */
     private fun withTerminals(snapshot: JsonObject): JsonObject {
-        val terminals = rootTerminals ?: return snapshot
         if (!snapshot["resource"]!!.jsonPrimitive.content.startsWith("ahp-root")) return snapshot
-        val state = snapshot["state"]!!.jsonObject
-        return JsonObject(snapshot + ("state" to JsonObject(state + ("terminals" to Json.parseToJsonElement(terminals)))))
+        var state = snapshot["state"]!!.jsonObject
+        rootTerminals?.let { state = JsonObject(state + ("terminals" to Json.parseToJsonElement(it))) }
+        rootConfig?.let { state = JsonObject(state + ("config" to Json.parseToJsonElement(it))) }
+        return JsonObject(snapshot + ("state" to state))
+    }
+
+    /** The root snapshot `initialize` carries, with [rootConfig] and [rootTerminals] in it, as a fresh `subscribe` would return it. */
+    internal fun rootSnapshotJson(config: String? = rootConfig): String {
+        val base = Json.parseToJsonElement(fixture("live/initialize-result.json")).jsonObject["snapshots"]!!.jsonArray
+            .first { it.jsonObject["resource"]!!.jsonPrimitive.content.startsWith("ahp-root") }.jsonObject
+        val withExtras = withTerminals(base)
+        val state = withExtras["state"]!!.jsonObject
+        val fresh = config?.let { JsonObject(state + ("config" to Json.parseToJsonElement(it))) } ?: state
+        return JsonObject(withExtras + ("fromSeq" to Json.parseToJsonElement("$SNAPSHOT_SEQ")) + ("state" to fresh)).toString()
     }
 
     internal fun subscribeReply(id: Long?, channel: String): String? = when {
+        channel == "ahp-root://" -> if (onRootSubscribe != null) onRootSubscribe.invoke(id) else result(id, """{"snapshot":${rootSnapshotJson()}}""")
         channel.startsWith("ahp-terminal:/") || channel.startsWith("agenthost-terminal://") -> when {
             onTerminalSubscribe != null -> onTerminalSubscribe.invoke(id, channel)
             channel in missingSessions -> error(id, -32008, "no such terminal")

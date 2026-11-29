@@ -38,10 +38,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ahpclient.app.AppController
+import dev.ahpclient.app.HostRef
 import dev.ahpclient.state.AutomationRow
 import dev.ahpclient.state.AutomationRunRow
 import dev.ahpclient.state.Automations
 import dev.ahpclient.state.HostSession
+import dev.ahpclient.state.MasterSwitchView
 import dev.ahpclient.state.ManageMessages
 import kotlinx.coroutines.launch
 
@@ -50,7 +52,14 @@ import kotlinx.coroutines.launch
  * button into the controller's checked requests. A cancellation is asked about first, since a run cannot be started again from here.
  */
 @Composable
-internal fun AutomationsHost(session: HostSession, controller: AppController, onOpenSession: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun AutomationsHost(
+    session: HostSession,
+    controller: AppController,
+    onOpenSession: (String) -> Unit,
+    onDismiss: () -> Unit,
+    host: HostRef? = null,
+    onOpenMasterSwitch: (() -> Unit)? = null,
+) {
     val store = remember(session) { session.openAutomations() }
     DisposableEffect(session) { onDispose { session.closeChannel(Automations.CHANNEL) } }
     val state by store.state.collectAsStateWithLifecycle()
@@ -61,6 +70,8 @@ internal fun AutomationsHost(session: HostSession, controller: AppController, on
     val scope = rememberCoroutineScope()
     var notice by remember { mutableStateOf<String?>(null) }
     var confirmCancel by remember { mutableStateOf<String?>(null) }
+    // The host-wide master switch's state, as a status line linking to the switch; nothing when the host does not offer it.
+    val master = host?.let { rememberMasterSwitch(it, session) } as? MasterSwitchView.Shown
     AutomationsSheet(
         rows = rows,
         canManage = canManage,
@@ -69,6 +80,8 @@ internal fun AutomationsHost(session: HostSession, controller: AppController, on
         onOpenSession = onOpenSession,
         onDismiss = onDismiss,
         notice = notice,
+        masterOn = master?.on,
+        onOpenMasterSwitch = onOpenMasterSwitch.takeIf { master != null },
     )
     confirmCancel?.let { run ->
         AlertDialog(
@@ -101,6 +114,10 @@ fun AutomationsSheet(
     onOpenSession: (session: String) -> Unit,
     onDismiss: () -> Unit,
     notice: String? = null,
+    /** The host-wide master switch, as the host holds it; null when the host does not offer one, and then no status line is drawn. */
+    masterOn: Boolean? = null,
+    /** Opens the master switch (on the host's card in the hosts sheet); null draws the status without a link. */
+    onOpenMasterSwitch: (() -> Unit)? = null,
 ) {
     // One that runs by itself is asked about first: a stray tap on a list of switches must not stop or start real runs (seen live:
     // a tap meant for one automation turned another's weekday schedule off). A manual-only one changes nothing that runs, so needs no asking.
@@ -138,6 +155,7 @@ fun AutomationsSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             )
+            masterOn?.let { on -> MasterSwitchStatus(on, onOpenMasterSwitch) }
             notice?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp).testTag("automations_notice")) }
             when {
                 rows == null -> Text("Loading automations…", modifier = Modifier.padding(20.dp).testTag("automations_loading"))
@@ -211,5 +229,29 @@ private fun RunItem(run: AutomationRunRow, canManage: Boolean, onCancelRun: (Str
         if (canManage && run.canCancel) {
             TextButton(onClick = { onCancelRun(run.resource) }, modifier = Modifier.heightIn(min = 48.dp).testTag("automation_run_cancel")) { Text("Cancel run") }
         }
+    }
+}
+
+/** The host-wide master switch as a line at the top of the sheet: whether automations are on for the whole host, and the way to the switch. */
+@Composable
+private fun MasterSwitchStatus(on: Boolean, onOpen: (() -> Unit)?) {
+    val text = if (on) "Automations are on for this host." else "Automations are off for this host: none run until they are turned on."
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .then(if (onOpen != null) Modifier.clickable(onClickLabel = "Open the switch in Hosts", role = Role.Button, onClick = onOpen) else Modifier)
+            .padding(horizontal = 20.dp)
+            .testTag("automations_master_status"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+            modifier = Modifier.weight(1f),
+        )
+        if (onOpen != null) Text("Change in Hosts", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
     }
 }

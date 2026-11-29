@@ -40,6 +40,22 @@ class CapabilityPolicy private constructor(
      * @throws CapabilityDeniedException when [action] is not an exact match for what this app may send.
      */
     fun checkContent(actionType: String?, action: JsonObject) {
+        if (actionType == ROOT_CONFIG_CHANGED) {
+            // A host-wide setting: exactly one allowlisted key, merged. `replace` is refused outright, even false: a replace drops every
+            // key the host does not hold from a provider, so no value of it is ever this app's to send.
+            val denied = CapabilityDeniedException(DISPATCH_ACTION, actionType)
+            if (action.keys.any { it != "type" && it != "config" }) throw denied
+            val config = action["config"] as? JsonObject ?: throw denied
+            val (key, value) = config.entries.singleOrNull() ?: throw denied
+            when (RootConfigKeys.WRITABLE[key]) {
+                RootConfigKeys.BOOLEAN -> {
+                    val flag = value as? JsonPrimitive ?: throw denied
+                    if (flag.isString || flag.booleanOrNull == null) throw denied
+                }
+                else -> throw denied
+            }
+            return
+        }
         if (actionType == AUTOMATION_UPDATE_REQUESTED) {
             // Only on or off: a patch could otherwise rewrite the prompt an automation sends, or the session it starts.
             val denied = CapabilityDeniedException(DISPATCH_ACTION, actionType)
@@ -73,6 +89,9 @@ class CapabilityPolicy private constructor(
 
         /** Changes an automation's definition (P7). Allowed only to turn its triggers on or off, which [checkContent] holds it to. */
         const val AUTOMATION_UPDATE_REQUESTED = "automation/updateRequested"
+
+        /** Changes a host-wide setting on `ahp-root://`. Allowed only as a merge of one [RootConfigKeys.WRITABLE] key, which [checkContent] holds it to. */
+        const val ROOT_CONFIG_CHANGED = "root/configChanged"
 
         /**
          * Connect, observe, page through history, and read the content a changed file points at. `resourceRead` is the only
@@ -134,6 +153,8 @@ class CapabilityPolicy private constructor(
         // An automation's triggers on or off, and cancelling one of its runs (P7). Creating or removing one is not offered.
         "automation/updateRequested",
         "automationRun/cancelRequested",
+            // The host's automations master switch, behind a host-wide confirm; [checkContent] allows nothing else of root config.
+            ROOT_CONFIG_CHANGED,
             "session/isReadChanged",
             "session/isArchivedChanged",
             "session/titleChanged",

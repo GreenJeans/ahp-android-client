@@ -11,6 +11,7 @@ import dev.ahpclient.state.ChatStore
 import dev.ahpclient.state.DiffResult
 import dev.ahpclient.state.ExpansionState
 import dev.ahpclient.state.HostSession
+import dev.ahpclient.state.HostTransport
 import dev.ahpclient.state.SessionStore
 import dev.ahpclient.tunnel.TunnelInfo
 import com.microsoft.agenthostprotocol.generated.ChangesetState
@@ -56,6 +57,16 @@ sealed interface HostRef {
         override val name: String get() = host.name
     }
 }
+
+/**
+ * How this host is reached, by connector and never by address: a [HostRef.Tunnel] is connected through `TunnelHostConnector` (a relay);
+ * a [HostRef.Direct] through `DirectHostConnector` (local, including a LAN or Tailscale address).
+ */
+val HostRef.transport: HostTransport
+    get() = when (this) {
+        is HostRef.Tunnel -> HostTransport.RELAY
+        is HostRef.Direct -> HostTransport.DIRECT
+    }
 
 /** One live host connection held by [AppController.connectedHosts] when one or more hosts are connected concurrently. */
 data class ConnectedHost(

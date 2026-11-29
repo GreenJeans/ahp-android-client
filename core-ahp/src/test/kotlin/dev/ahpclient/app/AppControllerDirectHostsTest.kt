@@ -33,6 +33,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -80,6 +82,7 @@ class AppControllerDirectHostsTest {
         tokens: Map<String, String> = emptyMap(),
         lastId: String? = null,
         allowed: Set<String> = emptySet(),
+        managed: Set<String> = emptySet(),
         autoConnect: Boolean = false,
         signedIn: Boolean = false,
         script: () -> HostScript = { HostScript() },
@@ -122,7 +125,7 @@ class AppControllerDirectHostsTest {
             directSessions = directFactory,
             directConsent = { host ->
                 val i = FakeInteractionSettings(saved = host.id in allowed)
-                val m = FakeInteractionSettings()
+                val m = FakeInteractionSettings(saved = host.id in managed)
                 settings[host.id] = i to m
                 InteractionConsent(i, true, m).also { consents[host.id] = it }
             },
@@ -680,6 +683,49 @@ class AppControllerDirectHostsTest {
             bare.start()
             runCurrent()
             assertIs<AppController.AddHostResult.Invalid>(bare.addDirectHost("x", "192.168.1.9", ""))
+        }
+    }
+
+    // ---- the automations master switch (root config) -------------------------------------------------------------
+
+    private fun masterSwitchScript(hostId: String) = HostScript(
+        automations = "{}",
+        rootConfig = dev.ahpclient.state.rootConfigJson(value = false),
+        onDispatch = { params -> dev.ahpclient.state.echoOf(params, dev.ahpclient.state.SNAPSHOT_SEQ + 1, clientId = "client-$hostId") },
+    )
+
+    @Test
+    fun `on a direct host with the manage tier the master switch is writable and writes merge-only to that host`() = runTest {
+        withRig(saved = listOf(laptop), allowed = setOf(laptop.id), managed = setOf(laptop.id), script = { masterSwitchScript(laptop.id) }) {
+            controller.start()
+            awaitHosts()
+            controller.connect(laptop)
+            val connected = assertIs<AppState.Connected>(state)
+            connected.session.connection.first { it == ConnState.Online }
+            connected.session.canManage.first { it }
+
+            assertEquals(dev.ahpclient.state.MasterSwitchView.Shown(on = false, writable = true, block = null), controller.masterSwitch(laptop.id)!!.second)
+            assertEquals(dev.ahpclient.state.RootWriteResult.NotAllowed, controller.setAutomationsEnabled("direct:not-connected", true), "bound to a connected host id")
+
+            assertEquals(dev.ahpclient.state.RootWriteResult.Done, controller.setAutomationsEnabled(laptop.id, true))
+            val sent = connectors.single().sockets.flatMap { it.sent }.filter { it["method"]?.jsonPrimitive?.content == "dispatchAction" }.single()["params"]!!.jsonObject
+            assertEquals("ahp-root://", sent["channel"]!!.jsonPrimitive.content)
+            assertEquals("""{"type":"root/configChanged","config":{"automationsEnabled":true}}""", sent["action"].toString())
+            assertEquals(true, (controller.masterSwitch(laptop.id)!!.second as dev.ahpclient.state.MasterSwitchView.Shown).on)
+        }
+    }
+
+    @Test
+    fun `on a direct host without the manage tier nothing is sent`() = runTest {
+        withRig(saved = listOf(laptop), allowed = setOf(laptop.id), script = { masterSwitchScript(laptop.id) }) {
+            controller.start()
+            awaitHosts()
+            controller.connect(laptop)
+            val connected = assertIs<AppState.Connected>(state)
+            connected.session.connection.first { it == ConnState.Online }
+
+            assertEquals(dev.ahpclient.state.RootWriteResult.NotAllowed, controller.setAutomationsEnabled(laptop.id, true))
+            assertTrue(connectors.single().sockets.flatMap { it.sent }.none { it["method"]?.jsonPrimitive?.content == "dispatchAction" })
         }
     }
 }

@@ -1,0 +1,142 @@
+package dev.ahpclient.state
+
+import com.microsoft.agenthostprotocol.generated.AutomationCapabilities
+import com.microsoft.agenthostprotocol.generated.RootState
+import dev.ahpclient.ahp.RootConfigKeys
+
+/**
+ * How a connection reaches its host, classified by connector, never by address: a tunnel connection (`TunnelHostConnector`) is a
+ * relay; a direct one (`DirectHostConnector`, including a LAN or Tailscale address) is local.
+ */
+enum class HostTransport { DIRECT, RELAY }
+
+/**
+ * What a relay would have to prove before a write over it is offered. No source sets these yet (a real one lands after the relay gate
+ * passes), so both default to false: closed. They gate only the relay branch; a direct connection never reads them.
+ */
+data class RelaySignals(val authenticated: Boolean = false, val active: Boolean = false)
+
+/** Why a shown switch cannot be used now. */
+enum class MasterSwitchBlock {
+    /** A tunnel connection: shown, disabled, with "read-only over relay". */
+    RELAY_READ_ONLY,
+
+    /** The host's schema marks the key read-only. */
+    HOST_READ_ONLY,
+
+    /** The connection is not on the manage tier. */
+    NEEDS_MANAGE,
+
+    /** A write, or the re-read after one, is still waiting on the host. */
+    PENDING,
+}
+
+sealed interface MasterSwitchView {
+    /** Not offered on this connection: the host has no automations, no root config, or no `automationsEnabled` in its schema. */
+    data object Hidden : MasterSwitchView
+
+    /**
+     * [on] is only ever what the host holds (its echo or a fresh snapshot), never the value asked for. [writable] is false whenever
+     * [block] is set.
+     */
+    data class Shown(val on: Boolean, val writable: Boolean, val block: MasterSwitchBlock?) : MasterSwitchView
+}
+
+/** The host's automations master switch (`automationsEnabled` in root config): whether it is shown, what it shows, and whether it can be flipped. */
+object MasterSwitch {
+    const val KEY = RootConfigKeys.AUTOMATIONS_ENABLED
+
+    /**
+     * Whether writes over a relay have been proven against a live host (the relay gate). Until then a tunnel connection shows the switch
+     * read-only. Flipping this alone never enables relay writes: [RelaySignals] must also say authenticated and active.
+     */
+    const val RELAY_WRITES_PROVEN = false
+
+    /**
+     * The three-part hide gate, applied on every connection: shown only when the host's `initialize` reported automations at all
+     * ([automations] not null; capability presence, not a count), the root state carries config, and the config's **schema** offers
+     * [KEY] (not the values map: the value is absent until first flipped on a fresh host).
+     *
+     * Writable on a direct connection with the manage tier, the key allowlisted and not read-only (the host-wide confirm is asked by the
+     * screen before dispatch). On a relay, only if additionally [relayWritesProven] and [relay] says authenticated and active.
+     */
+    fun view(
+        automations: AutomationCapabilities?,
+        root: RootState?,
+        transport: HostTransport,
+        canManage: Boolean,
+        pending: Boolean = false,
+        relay: RelaySignals = RelaySignals(),
+        relayWritesProven: Boolean = RELAY_WRITES_PROVEN,
+    ): MasterSwitchView {
+        if (automations == null) return MasterSwitchView.Hidden
+        val config = root?.config ?: return MasterSwitchView.Hidden
+        val property = config.schema.properties[KEY] ?: return MasterSwitchView.Hidden
+        val on = RootConfig.booleanValue(config, KEY)
+        val readOnly = property.readOnly == true
+        val relayCleared = relayWritesProven && relay.authenticated && relay.active
+        val block = when {
+            transport == HostTransport.RELAY && !relayCleared -> MasterSwitchBlock.RELAY_READ_ONLY
+            readOnly -> MasterSwitchBlock.HOST_READ_ONLY
+            KEY !in RootConfigKeys.WRITABLE -> MasterSwitchBlock.HOST_READ_ONLY
+            !canManage -> MasterSwitchBlock.NEEDS_MANAGE
+            pending -> MasterSwitchBlock.PENDING
+            else -> null
+        }
+        return MasterSwitchView.Shown(on = on, writable = block == null, block = block)
+    }
+}
+
+/** What a master-switch write came to. */
+sealed interface RootWriteResult {
+    /** The host echoed it back as ours; the store now shows it. */
+    data object Done : RootWriteResult
+
+    /** The host already holds that value; nothing was sent. */
+    data object Unchanged : RootWriteResult
+
+    /** Another write, or its recovery, is still waiting on the host; nothing was sent. */
+    data object Busy : RootWriteResult
+
+    /** Not offered or not writable on this connection (hidden, relay, read-only, tier); nothing was sent. */
+    data object NotAllowed : RootWriteResult
+
+    /** The patch builder refused it; nothing was sent. */
+    data class Refused(val reason: RootConfig.Refusal) : RootWriteResult
+
+    /** Sending failed before anything reached the host. */
+    data class NotSent(val cause: Throwable) : RootWriteResult
+
+    /** Sent and not confirmed (refused, no answer, or the connection dropped). Root state was re-read from the host afterwards. */
+    data class Unconfirmed(val outcome: DispatchOutcome) : RootWriteResult
+}
+
+object MasterSwitchMessages {
+    private const val MAX_HOST_TEXT = 200
+
+    const val RELAY_READ_ONLY = "Read-only over relay."
+
+    fun reason(block: MasterSwitchBlock?): String? = when (block) {
+        null -> null
+        MasterSwitchBlock.RELAY_READ_ONLY -> RELAY_READ_ONLY
+        MasterSwitchBlock.HOST_READ_ONLY -> "The host does not let this be changed from here."
+        MasterSwitchBlock.NEEDS_MANAGE -> "Turn on \"Act for me\" to change this."
+        MasterSwitchBlock.PENDING -> "Waiting for the host…"
+    }
+
+    /** What to say after a write; null when there is nothing to say. Never silent about a rejection or a timeout. */
+    fun describe(result: RootWriteResult): String? = when (result) {
+        RootWriteResult.Done, RootWriteResult.Unchanged -> null
+        RootWriteResult.Busy -> "Still waiting for the host to answer the last change."
+        RootWriteResult.NotAllowed -> "This can't be changed from here right now."
+        is RootWriteResult.Refused -> "This app does not change that setting."
+        is RootWriteResult.NotSent -> "Could not send. Check the connection and try again."
+        is RootWriteResult.Unconfirmed -> when (val outcome = result.outcome) {
+            // The host's own words are untrusted display text: bounded, and shown as plain text.
+            is DispatchOutcome.Rejected -> "Not changed: the host rejected it (${outcome.reason.take(MAX_HOST_TEXT)}). Showing the host's current setting."
+            DispatchOutcome.NoReply -> "Not confirmed: the host did not answer in time (timeout). Showing the host's current setting."
+            DispatchOutcome.Interrupted -> "Not confirmed: the connection dropped before the host answered (timeout). Showing the host's current setting."
+            DispatchOutcome.Accepted -> null
+        }
+    }
+}
