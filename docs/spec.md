@@ -317,6 +317,7 @@ Paths are relative to the new repo root. Hours use the calibrated buckets (0.5, 
 
 **Verification:**
 - [ ] Starting a turn in VS Code flips the chip to In progress within 2 s; a question flips it to Needs input (flips observed live, both directions; the 2 s bound is not proven, see the second 2026-10-22 live row)
+- [ ] Background notification-post latency, host emits INPUT_NEEDED → the phone posts the "Needs your input" notification, reported as p50/p95 over ~20 samples with sample count, device and host named _(not measured yet: needs a live host where someone raises ~20 questions while the app monitors in the background on a real phone, and this session had no one driving a host. The harness is one command, measurement only, no app change: `tools/measure-notification-latency.sh --serial <adb-serial> --seconds <n> -- <probe host args>` times the host side from a read-only probe capture on the Mac and the device side from Android's `notification_enqueue` event log, corrects the phone's clock offset over adb, and reports nearest-rank p50/p95 (`tools/notification-latency.mjs`, tested by `tools/notification-latency.test.mjs`). The number includes the app's designed 3 s debounce and up-to-4 s question read (`InputNeededNotifier`). Record D1, pin e2a83e1)_
 - [ ] TalkBack reads status labels; no color-only status (labels and merged row descriptions confirmed on the real phone through the accessibility tree; TalkBack itself not run)
 
 #### Step 1.11: Opt-in background monitoring and notifications (3h)
