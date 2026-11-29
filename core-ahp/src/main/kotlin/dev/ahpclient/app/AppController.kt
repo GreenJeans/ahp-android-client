@@ -14,6 +14,7 @@ import com.microsoft.agenthostprotocol.generated.AutomationRunLifecycleRunning
 import com.microsoft.agenthostprotocol.generated.ChatSource
 import com.microsoft.agenthostprotocol.generated.Message
 import dev.ahpclient.state.Automations
+import dev.ahpclient.state.HostWideConfirmation
 import dev.ahpclient.state.MasterSwitch
 import dev.ahpclient.state.MasterSwitchBlock
 import dev.ahpclient.state.MasterSwitchView
@@ -1029,22 +1030,24 @@ class AppController(
             automations = session.automations.value,
             root = session.root.root.value,
             transport = target.host.transport,
+            connection = session.connection.value,
             canManage = session.canManage.value,
             pending = session.rootConfig.pending.value,
         )
     }
 
     /**
-     * Turns the automations master switch on the host [hostId] on or off, after the screen has asked the host-wide confirm. Bound to
-     * that host: it never follows the focused one. Sent only when the switch is shown and writable there (manage tier, allowlisted,
-     * not read-only, and not over a relay until relay writes are proven), merge-only, and never shown as done before the host's echo.
+     * Turns the automations master switch on or off on the host the [confirmation] names: only from a yes to the host-wide confirm
+     * ([MasterSwitch.prompt]), and bound to that host, never the focused one. Sent only when the switch is still shown and writable there
+     * (connected, manage tier, a boolean key that is allowlisted and not read-only, and not over a relay until relay writes are proven),
+     * merge-only, and never shown as done before the host's echo.
      */
-    suspend fun setAutomationsEnabled(hostId: String, enabled: Boolean): RootWriteResult {
-        val (target, view) = masterSwitch(hostId) ?: return RootWriteResult.NotAllowed
+    suspend fun setAutomationsEnabled(confirmation: HostWideConfirmation): RootWriteResult {
+        val (target, view) = masterSwitch(confirmation.hostId) ?: return RootWriteResult.NotAllowed
         if (view !is MasterSwitchView.Shown) return RootWriteResult.NotAllowed
         if (view.block == MasterSwitchBlock.PENDING) return RootWriteResult.Busy
         if (!view.writable) return RootWriteResult.NotAllowed
-        return target.session.rootConfig.setBoolean(MasterSwitch.KEY, enabled)
+        return target.session.rootConfig.setBoolean(MasterSwitch.KEY, confirmation.enabled)
     }
 
     private fun connectedHost(hostId: String): ConnectedHost? =

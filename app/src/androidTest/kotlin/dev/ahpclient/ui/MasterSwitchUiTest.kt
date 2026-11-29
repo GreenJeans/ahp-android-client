@@ -29,7 +29,7 @@ class MasterSwitchUiTest {
     private val sent = mutableListOf<Boolean>()
 
     private fun show(view: MasterSwitchView, answer: RootWriteResult = RootWriteResult.Done) = rule.setContent {
-        AhpTheme { MasterSwitchControl("Studio Mac", view) { enabled -> sent += enabled; answer } }
+        AhpTheme { MasterSwitchControl("direct:studio", "Studio Mac", view) { confirmation -> sent += confirmation.enabled; answer } }
     }
 
     @Test

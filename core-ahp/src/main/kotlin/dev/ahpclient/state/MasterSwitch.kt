@@ -18,8 +18,14 @@ data class RelaySignals(val authenticated: Boolean = false, val active: Boolean 
 
 /** Why a shown switch cannot be used now. */
 enum class MasterSwitchBlock {
+    /** The connection is down or being remade (reconnecting, waiting for a network, stopped): nothing can be sent now. */
+    CONNECTION_UNAVAILABLE,
+
     /** A tunnel connection: shown, disabled, with "read-only over relay". */
     RELAY_READ_ONLY,
+
+    /** The host's schema gives the key a type other than boolean, which this app does not write. */
+    UNSUPPORTED_TYPE,
 
     /** The host's schema marks the key read-only. */
     HOST_READ_ONLY,
@@ -64,6 +70,7 @@ object MasterSwitch {
         automations: AutomationCapabilities?,
         root: RootState?,
         transport: HostTransport,
+        connection: ConnState,
         canManage: Boolean,
         pending: Boolean = false,
         relay: RelaySignals = RelaySignals(),
@@ -76,16 +83,50 @@ object MasterSwitch {
         val readOnly = property.readOnly == true
         val relayCleared = relayWritesProven && relay.authenticated && relay.active
         val block = when {
+            // Offline first: the tier reads as none while the connection is down, which is not the person's to fix with a setting.
+            connection != ConnState.Online -> MasterSwitchBlock.CONNECTION_UNAVAILABLE
             transport == HostTransport.RELAY && !relayCleared -> MasterSwitchBlock.RELAY_READ_ONLY
+            property.type != RootConfigKeys.WRITABLE[KEY] -> MasterSwitchBlock.UNSUPPORTED_TYPE
             readOnly -> MasterSwitchBlock.HOST_READ_ONLY
-            KEY !in RootConfigKeys.WRITABLE -> MasterSwitchBlock.HOST_READ_ONLY
             !canManage -> MasterSwitchBlock.NEEDS_MANAGE
             pending -> MasterSwitchBlock.PENDING
             else -> null
         }
         return MasterSwitchView.Shown(on = on, writable = block == null, block = block)
     }
+
+    /**
+     * The host-wide confirm for flipping the switch on [hostId] to [enabled], or null when there is nothing to ask: the switch is hidden,
+     * not writable (offline, relay, wrong type, read-only, tier, pending), or already shows [enabled]. The only way to a
+     * [HostWideConfirmation], which is the only thing the controller writes from.
+     */
+    fun prompt(view: MasterSwitchView, hostId: String, hostName: String, enabled: Boolean): MasterSwitchPrompt? {
+        val shown = view as? MasterSwitchView.Shown ?: return null
+        if (!shown.writable || shown.on == enabled) return null
+        return MasterSwitchPrompt(hostId, hostName, enabled)
+    }
 }
+
+/** What the person was asked before a flip, naming the host; [confirm] is what saying yes hands to the controller. */
+class MasterSwitchPrompt internal constructor(val hostId: String, val hostName: String, val enabled: Boolean) {
+    val title: String get() = if (enabled) "Turn on automations on $hostName?" else "Turn off automations on $hostName?"
+
+    val body: String
+        get() = if (enabled) {
+            "This is for the whole host, not one automation. Automations on $hostName that are switched on will run on their schedules again, and can be run by hand."
+        } else {
+            "This is for the whole host, not one automation. No automation on $hostName will run on its schedule or by hand until this is turned back on. Runs already going will finish; they are not stopped."
+        }
+
+    val confirmLabel: String get() = if (enabled) "Turn on" else "Turn off"
+
+    val keepLabel: String get() = if (enabled) "Keep off" else "Keep on"
+
+    fun confirm(): HostWideConfirmation = HostWideConfirmation(hostId, enabled)
+}
+
+/** A yes to a [MasterSwitchPrompt]: the host it names and the value agreed to. Made only by [MasterSwitchPrompt.confirm]. */
+class HostWideConfirmation internal constructor(val hostId: String, val enabled: Boolean)
 
 /** What a master-switch write came to. */
 sealed interface RootWriteResult {
@@ -104,8 +145,11 @@ sealed interface RootWriteResult {
     /** The patch builder refused it; nothing was sent. */
     data class Refused(val reason: RootConfig.Refusal) : RootWriteResult
 
-    /** Sending failed before anything reached the host. */
+    /** Sending failed part-way, so the host may or may not have it. Root state was re-read from the host afterwards. */
     data class NotSent(val cause: Throwable) : RootWriteResult
+
+    /** The session was closed while the write or its re-read was under way. */
+    data object Cancelled : RootWriteResult
 
     /** Sent and not confirmed (refused, no answer, or the connection dropped). Root state was re-read from the host afterwards. */
     data class Unconfirmed(val outcome: DispatchOutcome) : RootWriteResult
@@ -119,6 +163,8 @@ object MasterSwitchMessages {
     fun reason(block: MasterSwitchBlock?): String? = when (block) {
         null -> null
         MasterSwitchBlock.RELAY_READ_ONLY -> RELAY_READ_ONLY
+        MasterSwitchBlock.CONNECTION_UNAVAILABLE -> "Not connected to this host right now."
+        MasterSwitchBlock.UNSUPPORTED_TYPE -> "This host's setting is not an on/off switch this app can change."
         MasterSwitchBlock.HOST_READ_ONLY -> "The host does not let this be changed from here."
         MasterSwitchBlock.NEEDS_MANAGE -> "Turn on \"Act for me\" to change this."
         MasterSwitchBlock.PENDING -> "Waiting for the host…"
@@ -130,7 +176,8 @@ object MasterSwitchMessages {
         RootWriteResult.Busy -> "Still waiting for the host to answer the last change."
         RootWriteResult.NotAllowed -> "This can't be changed from here right now."
         is RootWriteResult.Refused -> "This app does not change that setting."
-        is RootWriteResult.NotSent -> "Could not send. Check the connection and try again."
+        is RootWriteResult.NotSent -> "Not confirmed: sending failed, so the host may or may not have it. Showing the host's current setting."
+        RootWriteResult.Cancelled -> "Not confirmed: the connection to this host was closed."
         is RootWriteResult.Unconfirmed -> when (val outcome = result.outcome) {
             // The host's own words are untrusted display text: bounded, and shown as plain text.
             is DispatchOutcome.Rejected -> "Not changed: the host rejected it (${outcome.reason.take(MAX_HOST_TEXT)}). Showing the host's current setting."

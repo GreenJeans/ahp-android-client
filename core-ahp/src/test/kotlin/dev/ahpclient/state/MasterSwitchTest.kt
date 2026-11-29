@@ -20,11 +20,12 @@ class MasterSwitchTest {
         automations: AutomationCapabilities? = this.automations,
         root: RootState? = root(rootConfigJson()),
         transport: HostTransport = HostTransport.DIRECT,
+        connection: ConnState = ConnState.Online,
         canManage: Boolean = true,
         pending: Boolean = false,
         relay: RelaySignals = RelaySignals(),
         relayWritesProven: Boolean = MasterSwitch.RELAY_WRITES_PROVEN,
-    ) = MasterSwitch.view(automations, root, transport, canManage, pending, relay, relayWritesProven)
+    ) = MasterSwitch.view(automations, root, transport, connection, canManage, pending, relay, relayWritesProven)
 
     @Test
     fun `shown and writable on a direct connection when every gate and local condition holds`() {
@@ -149,5 +150,62 @@ class MasterSwitchTest {
         assertTrue(MasterSwitchMessages.describe(RootWriteResult.Unconfirmed(DispatchOutcome.NoReply))!!.contains("timeout"))
         assertTrue(MasterSwitchMessages.describe(RootWriteResult.Unconfirmed(DispatchOutcome.Interrupted))!!.contains("timeout"))
         assertEquals(null, MasterSwitchMessages.describe(RootWriteResult.Done))
+    }
+
+    // Fix list item 2: a key the host types as anything but boolean is never writable, and never prompts.
+
+    private fun typed(type: String) = root("""{"schema":{"type":"object","properties":{"automationsEnabled":{"type":"$type","title":"Automations"}}},"values":{"automationsEnabled":true}}""")
+
+    @Test
+    fun `a non-boolean schema for the key gives no writable switch and no confirm prompt`() {
+        listOf("string", "number", "integer", "object", "array").forEach { type ->
+            val view = view(root = typed(type))
+            val shown = assertIs<MasterSwitchView.Shown>(view, type)
+            assertFalse(shown.writable, type)
+            assertEquals(MasterSwitchBlock.UNSUPPORTED_TYPE, shown.block, type)
+            assertEquals(null, MasterSwitch.prompt(view, "direct:h", "Laptop", true), type)
+            assertEquals(null, MasterSwitch.prompt(view, "direct:h", "Laptop", false), type)
+        }
+    }
+
+    // Fix list item 3: a connection that is down says so, never "Turn on Act for me".
+
+    @Test
+    fun `reconnecting, waiting for a network, or stopped shows connection-unavailable, never NEEDS_MANAGE`() {
+        listOf(ConnState.Reconnecting(1, null), ConnState.Connecting, ConnState.WaitingForNetwork, ConnState.Stopped, ConnState.Failed(Exception("x"))).forEach { state ->
+            // The tier reads as none while offline, which is exactly when the wrong reason used to show.
+            val shown = assertIs<MasterSwitchView.Shown>(view(connection = state, canManage = false), "$state")
+            assertEquals(MasterSwitchBlock.CONNECTION_UNAVAILABLE, shown.block, "$state")
+            assertFalse(shown.writable)
+            assertTrue(MasterSwitchMessages.reason(shown.block)!!.contains("Not connected"))
+            assertEquals(null, MasterSwitch.prompt(view(connection = state, canManage = false), "direct:h", "Laptop", true))
+        }
+    }
+
+    // Fix list item 5: the host-wide confirm is the only way to a write.
+
+    @Test
+    fun `a writable switch prompts a confirm naming the host, saying running runs finish, and yields a confirmation for that host`() {
+        val off = MasterSwitch.prompt(view(root = root(rootConfigJson(value = true))), "direct:h", "Laptop", false)!!
+        assertEquals("Turn off automations on Laptop?", off.title)
+        assertTrue(off.body.contains("Runs already going will finish"), off.body)
+        assertTrue(off.body.contains("whole host"), off.body)
+        val confirmation = off.confirm()
+        assertEquals("direct:h", confirmation.hostId)
+        assertEquals(false, confirmation.enabled)
+
+        val on = MasterSwitch.prompt(view(), "direct:h", "Laptop", true)!!
+        assertEquals("Turn on automations on Laptop?", on.title)
+        assertEquals(true, on.confirm().enabled)
+    }
+
+    @Test
+    fun `no prompt when hidden, not writable, or already showing the value asked for`() {
+        assertEquals(null, MasterSwitch.prompt(MasterSwitchView.Hidden, "direct:h", "Laptop", true))
+        assertEquals(null, MasterSwitch.prompt(view(transport = HostTransport.RELAY), "t", "Tunnel", true))
+        assertEquals(null, MasterSwitch.prompt(view(canManage = false), "direct:h", "Laptop", true))
+        assertEquals(null, MasterSwitch.prompt(view(pending = true), "direct:h", "Laptop", true))
+        assertEquals(null, MasterSwitch.prompt(view(root = root(rootConfigJson(value = true, readOnly = true))), "direct:h", "Laptop", false))
+        assertEquals(null, MasterSwitch.prompt(view(root = root(rootConfigJson(value = true))), "direct:h", "Laptop", true))
     }
 }

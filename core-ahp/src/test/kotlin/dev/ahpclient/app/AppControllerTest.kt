@@ -2839,7 +2839,8 @@ class AppControllerTest {
             val view = assertIs<dev.ahpclient.state.MasterSwitchView.Shown>(controller.masterSwitch(connected.host.id)!!.second)
             assertEquals(dev.ahpclient.state.MasterSwitchBlock.RELAY_READ_ONLY, view.block)
             assertTrue(view.on)
-            assertEquals(dev.ahpclient.state.RootWriteResult.NotAllowed, controller.setAutomationsEnabled(connected.host.id, false))
+            assertEquals(null, dev.ahpclient.state.MasterSwitch.prompt(view, connected.host.id, connected.host.name, false), "no confirm over relay")
+            assertEquals(dev.ahpclient.state.RootWriteResult.NotAllowed, controller.setAutomationsEnabled(dev.ahpclient.state.HostWideConfirmation(connected.host.id, false)))
             assertTrue(requests("dispatchAction").isEmpty())
         }
     }

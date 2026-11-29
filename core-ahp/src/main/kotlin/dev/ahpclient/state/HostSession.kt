@@ -160,6 +160,8 @@ class HostSession(
      * timeout (see [RootConfigWriter]). Bound to this host: a write can never land on another one.
      */
     val rootConfig = RootConfigWriter(
+        // Its own supervisor under the session's scope: a write outlives the screen that asked for it, and one that fails takes nothing else down.
+        scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job])),
         config = { root.root.value?.config },
         dispatchRoot = { action -> dispatch(ROOT_CHANNEL, action) },
         resubscribeRoot = ::resubscribeRoot,
@@ -236,8 +238,14 @@ class HostSession(
     // Counts restart requests, so a connection made before one is never used after it.
     private val epoch = AtomicLong(0)
 
-    @Volatile
-    private var current: AhpConnection? = null
+    /** The live connection, as a flow so a re-read can wait for the next one; [current] is its value. */
+    private val liveConnection = MutableStateFlow<AhpConnection?>(null)
+
+    private var current: AhpConnection?
+        get() = liveConnection.value
+        set(value) {
+            liveConnection.value = value
+        }
     private var lastSeq = 0L
     private var job: Job? = null
 
@@ -259,6 +267,8 @@ class HostSession(
     fun stop() {
         job?.cancel()
         job = null
+        // A root-config write or its re-read ends with the session, at once; it schedules no reconnect.
+        rootConfig.cancel()
         cacheJob?.cancel()
         cacheJob = null
         current?.close()
@@ -559,7 +569,8 @@ class HostSession(
      * @throws IOException when there is no connection or the host sent no root snapshot.
      */
     internal suspend fun resubscribeRoot() {
-        val ahp = live()
+        // A connection dropped under the write is being remade: the re-read goes to the next one (the caller bounds the wait).
+        val ahp = liveConnection.first { it != null }!!
         val snapshot = ahp.subscribe(ROOT_CHANNEL).snapshot ?: throw IOException("The host sent no root snapshot")
         if (snapshot.state !is SnapshotState.Root) throw IOException("The host sent no root snapshot")
         applySnapshots(listOf(snapshot), ahp)

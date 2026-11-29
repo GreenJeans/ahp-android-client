@@ -214,6 +214,8 @@ internal class ScriptedConnector(
     var policy: CapabilityPolicy = CapabilityPolicy.READ,
     /** How many notifications each connection holds before it ends with an overload; a small number lets a test fill it. */
     private val maxQueuedNotifications: Int = MAX_QUEUED_NOTIFICATIONS,
+    /** How long each connection waits for a reply to a request; long, a host that never answers stays silent past any other bound. */
+    private val requestTimeoutMs: Long = 5_000,
 ) : dev.ahpclient.state.HostConnector {
     private val queue = ArrayDeque(scripts.toList())
     val connects = mutableListOf<Pair<String, Long>>()
@@ -225,6 +227,6 @@ internal class ScriptedConnector(
         script.failure?.let { throw it }
         val socket = FakeSocket(script::reply)
         sockets += socket
-        return AhpConnection(socket, scope, policy, clientId, initialServerSeq, requestTimeoutMs = 5_000, maxQueuedNotifications = maxQueuedNotifications)
+        return AhpConnection(socket, scope, policy, clientId, initialServerSeq, requestTimeoutMs = requestTimeoutMs, maxQueuedNotifications = maxQueuedNotifications)
     }
 }

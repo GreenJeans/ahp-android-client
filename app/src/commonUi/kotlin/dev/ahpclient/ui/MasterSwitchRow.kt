@@ -31,8 +31,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ahpclient.app.HostRef
 import dev.ahpclient.app.transport
 import dev.ahpclient.state.HostSession
+import dev.ahpclient.state.HostWideConfirmation
 import dev.ahpclient.state.MasterSwitch
 import dev.ahpclient.state.MasterSwitchMessages
+import dev.ahpclient.state.MasterSwitchPrompt
 import dev.ahpclient.state.MasterSwitchView
 import dev.ahpclient.state.RootWriteResult
 import kotlinx.coroutines.launch
@@ -44,8 +46,9 @@ internal fun rememberMasterSwitch(host: HostRef, session: HostSession): MasterSw
     val root by session.root.root.collectAsStateWithLifecycle()
     val canManage by session.canManage.collectAsStateWithLifecycle()
     val pending by session.rootConfig.pending.collectAsStateWithLifecycle()
-    return remember(automations, root, canManage, pending, host) {
-        MasterSwitch.view(automations, root, host.transport, canManage, pending)
+    val connection by session.connection.collectAsStateWithLifecycle()
+    return remember(automations, root, connection, canManage, pending, host) {
+        MasterSwitch.view(automations, root, host.transport, connection, canManage, pending)
     }
 }
 
@@ -55,17 +58,17 @@ internal fun rememberMasterSwitch(host: HostRef, session: HostSession): MasterSw
  * the host holds, so it moves when the host's echo or a fresh snapshot says so, and a rejection or timeout is said under it.
  */
 @Composable
-internal fun MasterSwitchRow(host: HostRef, session: HostSession, onSet: suspend (Boolean) -> RootWriteResult) {
+internal fun MasterSwitchRow(host: HostRef, session: HostSession, onConfirmed: suspend (HostWideConfirmation) -> RootWriteResult) {
     val view = rememberMasterSwitch(host, session)
-    MasterSwitchControl(host.name, view, onSet)
+    MasterSwitchControl(host.id, host.name, view, onConfirmed)
 }
 
 /** [MasterSwitchRow] without the session, for a [view] already worked out. */
 @Composable
-internal fun MasterSwitchControl(hostName: String, view: MasterSwitchView, onSet: suspend (Boolean) -> RootWriteResult) {
+internal fun MasterSwitchControl(hostId: String, hostName: String, view: MasterSwitchView, onConfirmed: suspend (HostWideConfirmation) -> RootWriteResult) {
     val shown = view as? MasterSwitchView.Shown ?: return
     val scope = rememberCoroutineScope()
-    var confirm by remember { mutableStateOf<Boolean?>(null) }
+    var confirm by remember { mutableStateOf<MasterSwitchPrompt?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     val reason = MasterSwitchMessages.reason(shown.block)
     // A confirm asked while the switch could be used is dropped the moment it no longer can (tier lost, connection gone, relay).
@@ -76,7 +79,7 @@ internal fun MasterSwitchControl(hostName: String, view: MasterSwitchView, onSet
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .toggleable(value = shown.on, enabled = shown.writable, role = Role.Switch, onValueChange = { notice = null; confirm = it })
+                .toggleable(value = shown.on, enabled = shown.writable, role = Role.Switch, onValueChange = { notice = null; confirm = MasterSwitch.prompt(view, hostId, hostName, it) })
                 .semantics(mergeDescendants = true) {
                     contentDescription = "Automations on this host"
                     stateDescription = listOfNotNull(state, reason).joinToString(". ")
@@ -97,28 +100,22 @@ internal fun MasterSwitchControl(hostName: String, view: MasterSwitchView, onSet
         }
         notice?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("master_switch_notice")) }
     }
-    confirm?.let { enabled ->
+    confirm?.let { prompt ->
         AlertDialog(
             onDismissRequest = { confirm = null },
             modifier = Modifier.testTag("master_switch_confirm_dialog"),
-            title = { Text(if (enabled) "Turn on automations on $hostName?" else "Turn off automations on $hostName?") },
-            text = {
-                Text(
-                    if (enabled) {
-                        "This is for the whole host, not one automation. Automations on $hostName that are switched on will run on their schedules again, and can be run by hand."
-                    } else {
-                        "This is for the whole host, not one automation. No automation on $hostName will run on its schedule or by hand until this is turned back on. Runs already going will finish; they are not stopped."
-                    },
-                )
-            },
+            title = { Text(prompt.title) },
+            text = { Text(prompt.body) },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = null
-                    scope.launch { notice = MasterSwitchMessages.describe(onSet(enabled)) }
-                }, modifier = Modifier.testTag("master_switch_confirm")) { Text(if (enabled) "Turn on" else "Turn off") }
+                    // Run from this screen's scope only to hand back the answer: the write itself belongs to the host's session, so
+                    // dismissing the sheet stops this wait (and the notice) but not the write or its re-read.
+                    scope.launch { notice = MasterSwitchMessages.describe(onConfirmed(prompt.confirm())) }
+                }, modifier = Modifier.testTag("master_switch_confirm")) { Text(prompt.confirmLabel) }
             },
             dismissButton = {
-                TextButton(onClick = { confirm = null }, modifier = Modifier.testTag("master_switch_keep")) { Text(if (shown.on) "Keep on" else "Keep off") }
+                TextButton(onClick = { confirm = null }, modifier = Modifier.testTag("master_switch_keep")) { Text(prompt.keepLabel) }
             },
         )
     }

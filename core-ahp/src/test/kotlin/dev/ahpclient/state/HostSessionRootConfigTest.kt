@@ -20,6 +20,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -46,8 +47,8 @@ class HostSessionRootConfigTest {
         val shownValue: Boolean get() = RootConfig.booleanValue(host.root.root.value?.config, RootConfigKeys.AUTOMATIONS_ENABLED)
     }
 
-    private fun TestScope.rig(vararg scripts: HostScript, policy: CapabilityPolicy = CapabilityPolicy.MANAGE): Rig {
-        val connector = ScriptedConnector(*scripts, policy = policy)
+    private fun TestScope.rig(vararg scripts: HostScript, policy: CapabilityPolicy = CapabilityPolicy.MANAGE, requestTimeoutMs: Long = 5_000): Rig {
+        val connector = ScriptedConnector(*scripts, policy = policy, requestTimeoutMs = requestTimeoutMs)
         return Rig(connector, HostSession(connector, backgroundScope, info, Backoff(jitter = 0.0), "client-1"))
     }
 
@@ -219,5 +220,114 @@ class HostSessionRootConfigTest {
 
         assertEquals(RootWriteResult.Unchanged, rig.host.rootConfig.setBoolean(key, true))
         assertTrue(rig.dispatched().isEmpty())
+    }
+
+    // ---- fix list item 1: the write belongs to the session, not to the screen that asked ----------------------------
+
+    @Test
+    fun `a caller cancelled mid-wait does not cancel the write - it settles, the re-read runs, pending holds until then, and a second tap is Busy`() = runTest {
+        val rig = rig(HostScript(rootConfig = rootConfigJson(value = false), onDispatch = { null })).start()
+        val subscribesBefore = rig.rootSubscribes().size
+
+        val caller = async { rig.host.rootConfig.setBoolean(key, true) }
+        settle()
+        assertEquals(1, rig.dispatched().size)
+        // The sheet is dismissed while the write waits for its echo.
+        caller.cancel()
+        runCurrent()
+
+        assertTrue(rig.host.rootConfig.pending.value, "the write is still waiting on the host")
+        assertEquals(RootWriteResult.Busy, rig.host.rootConfig.setBoolean(key, true))
+        assertEquals(1, rig.dispatched().size, "the second tap sent nothing")
+        assertFalse(rig.shownValue, "nothing optimistic")
+
+        // No echo ever comes: the write settles as NoReply and its re-read still runs.
+        advanceTimeBy(15_000 + 1_000) // HostSession's dispatch timeout, and a second
+        runCurrent()
+
+        assertEquals(subscribesBefore + 1, rig.rootSubscribes().size, "recover() ran after the caller went away")
+        assertFalse(rig.host.rootConfig.pending.value, "pending clears once the write and re-read have settled")
+        assertFalse(rig.shownValue)
+    }
+
+    // ---- fix list item 4: the connection drops while the echo is awaited --------------------------------------------
+
+    @Test
+    fun `an interrupted write re-subscribes on the next connection, re-seeds from its snapshot, and holds nothing optimistic`() = runTest {
+        lateinit var rig: Rig
+        rig = rig(
+            HostScript(rootConfig = rootConfigJson(value = false), onDispatch = { rig.socket.serverCloses(); null }),
+            // The host after the drop: still off.
+            HostScript(rootConfig = rootConfigJson(value = false)),
+        ).start()
+        val first = rig.socket
+
+        val write = async { rig.host.rootConfig.setBoolean(key, true) }
+        runCurrent()
+
+        assertTrue(rig.host.rootConfig.pending.value, "pending through the reconnect")
+        assertFalse(rig.shownValue)
+
+        val result = write.await()
+
+        assertEquals(RootWriteResult.Unconfirmed(DispatchOutcome.Interrupted), result)
+        assertEquals(2, rig.connector.connects.size, "the backoff reconnected it")
+        val second = rig.socket
+        assertTrue(second !== first)
+        assertEquals(1, rig.rootSubscribes().size, "re-subscribed to the root on the new connection")
+        assertFalse(rig.shownValue, "re-seeded from the host's snapshot, not the requested value")
+        assertFalse(rig.host.rootConfig.pending.value)
+    }
+
+    // ---- fix list item 7: the re-read is bounded ----------------------------------------------------------------------
+
+    @Test
+    fun `a re-read that hangs ends at its bound, clears pending, and hands over to the normal reconnect`() = runTest {
+        val rig = rig(
+            HostScript(rootConfig = rootConfigJson(value = false), onDispatch = { echoOf(it, SNAPSHOT_SEQ + 1, rejection = "no") }, onRootSubscribe = { null }),
+            HostScript(rootConfig = rootConfigJson(value = false)),
+            // Longer than the bound: only the writer's own timeout can end the wait.
+            requestTimeoutMs = 120_000,
+        ).start()
+        val started = currentTime
+
+        val write = async { rig.host.rootConfig.setBoolean(key, true) }
+        advanceTimeBy(RootConfigWriter.REREAD_TIMEOUT_MS - 1_000)
+        runCurrent()
+        assertTrue(rig.host.rootConfig.pending.value, "pending for the whole re-read")
+
+        val result = write.await()
+
+        assertEquals(RootWriteResult.Unconfirmed(DispatchOutcome.Rejected("no")), result)
+        assertTrue(currentTime - started <= RootConfigWriter.REREAD_TIMEOUT_MS + 1_000, "ended at the bound, not the request timeout")
+        assertFalse(rig.host.rootConfig.pending.value)
+        withTimeout(300_000) { rig.host.connection.first { it is ConnState.Reconnecting } }
+        assertFalse(rig.shownValue)
+    }
+
+    @Test
+    fun `closing the session during a hung re-read ends the write at once, clears pending, and schedules no reconnect`() = runTest {
+        val rig = rig(
+            HostScript(rootConfig = rootConfigJson(value = false), onDispatch = { echoOf(it, SNAPSHOT_SEQ + 1, rejection = "no") }, onRootSubscribe = { null }),
+            HostScript(rootConfig = rootConfigJson(value = false)),
+            requestTimeoutMs = 120_000,
+        ).start()
+
+        val write = async { rig.host.rootConfig.setBoolean(key, true) }
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertTrue(rig.host.rootConfig.pending.value)
+        val closedAt = currentTime
+
+        rig.host.stop()
+        val result = write.await()
+
+        assertEquals(RootWriteResult.Cancelled, result)
+        assertTrue(currentTime - closedAt < RootConfigWriter.REREAD_TIMEOUT_MS, "well within the bound")
+        assertFalse(rig.host.rootConfig.pending.value)
+        advanceTimeBy(10 * 60_000)
+        runCurrent()
+        assertEquals(1, rig.connector.connects.size, "a closed session schedules no reconnect")
+        assertEquals(ConnState.Stopped, rig.host.connection.value)
     }
 }

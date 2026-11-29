@@ -695,7 +695,7 @@ class AppControllerDirectHostsTest {
     )
 
     @Test
-    fun `on a direct host with the manage tier the master switch is writable and writes merge-only to that host`() = runTest {
+    fun `on a direct host with the manage tier a confirmed flip writes merge-only to that host`() = runTest {
         withRig(saved = listOf(laptop), allowed = setOf(laptop.id), managed = setOf(laptop.id), script = { masterSwitchScript(laptop.id) }) {
             controller.start()
             awaitHosts()
@@ -704,19 +704,25 @@ class AppControllerDirectHostsTest {
             connected.session.connection.first { it == ConnState.Online }
             connected.session.canManage.first { it }
 
-            assertEquals(dev.ahpclient.state.MasterSwitchView.Shown(on = false, writable = true, block = null), controller.masterSwitch(laptop.id)!!.second)
-            assertEquals(dev.ahpclient.state.RootWriteResult.NotAllowed, controller.setAutomationsEnabled("direct:not-connected", true), "bound to a connected host id")
+            val view = controller.masterSwitch(laptop.id)!!.second
+            assertEquals(dev.ahpclient.state.MasterSwitchView.Shown(on = false, writable = true, block = null), view)
+            // The only way to a write: the host-wide confirm, naming this host, and a yes to it.
+            val prompt = dev.ahpclient.state.MasterSwitch.prompt(view, laptop.id, laptop.name, true)!!
+            assertEquals("Turn on automations on Laptop?", prompt.title)
+            assertTrue(sentDispatches().isEmpty(), "asking sends nothing")
 
-            assertEquals(dev.ahpclient.state.RootWriteResult.Done, controller.setAutomationsEnabled(laptop.id, true))
-            val sent = connectors.single().sockets.flatMap { it.sent }.filter { it["method"]?.jsonPrimitive?.content == "dispatchAction" }.single()["params"]!!.jsonObject
+            assertEquals(dev.ahpclient.state.RootWriteResult.Done, controller.setAutomationsEnabled(prompt.confirm()))
+            val sent = sentDispatches().single()
             assertEquals("ahp-root://", sent["channel"]!!.jsonPrimitive.content)
             assertEquals("""{"type":"root/configChanged","config":{"automationsEnabled":true}}""", sent["action"].toString())
             assertEquals(true, (controller.masterSwitch(laptop.id)!!.second as dev.ahpclient.state.MasterSwitchView.Shown).on)
+            // Now on: asking to turn it on again has nothing to confirm.
+            assertEquals(null, dev.ahpclient.state.MasterSwitch.prompt(controller.masterSwitch(laptop.id)!!.second, laptop.id, laptop.name, true))
         }
     }
 
     @Test
-    fun `on a direct host without the manage tier nothing is sent`() = runTest {
+    fun `a confirmation is bound to its host and re-checked - another host's id, or a host no longer writable, sends nothing`() = runTest {
         withRig(saved = listOf(laptop), allowed = setOf(laptop.id), script = { masterSwitchScript(laptop.id) }) {
             controller.start()
             awaitHosts()
@@ -724,8 +730,36 @@ class AppControllerDirectHostsTest {
             val connected = assertIs<AppState.Connected>(state)
             connected.session.connection.first { it == ConnState.Online }
 
-            assertEquals(dev.ahpclient.state.RootWriteResult.NotAllowed, controller.setAutomationsEnabled(laptop.id, true))
-            assertTrue(connectors.single().sockets.flatMap { it.sent }.none { it["method"]?.jsonPrimitive?.content == "dispatchAction" })
+            // Not on the manage tier: the screen offers no prompt at all...
+            val view = controller.masterSwitch(laptop.id)!!.second
+            assertEquals(dev.ahpclient.state.MasterSwitchBlock.NEEDS_MANAGE, (view as dev.ahpclient.state.MasterSwitchView.Shown).block)
+            assertEquals(null, dev.ahpclient.state.MasterSwitch.prompt(view, laptop.id, laptop.name, true))
+            // ...and a stale yes (given while it was writable) is refused when it arrives, as is one for a host that is not connected.
+            assertEquals(dev.ahpclient.state.RootWriteResult.NotAllowed, controller.setAutomationsEnabled(dev.ahpclient.state.HostWideConfirmation(laptop.id, true)))
+            assertEquals(dev.ahpclient.state.RootWriteResult.NotAllowed, controller.setAutomationsEnabled(dev.ahpclient.state.HostWideConfirmation(other.id, true)))
+            assertTrue(sentDispatches().isEmpty())
         }
     }
+
+    @Test
+    fun `a host that types the key as non-boolean offers no prompt, and a confirmation for it sends nothing`() = runTest {
+        val stringTyped = """{"schema":{"type":"object","properties":{"automationsEnabled":{"type":"string","title":"A"}}},"values":{}}"""
+        withRig(saved = listOf(laptop), allowed = setOf(laptop.id), managed = setOf(laptop.id), script = { HostScript(automations = "{}", rootConfig = stringTyped) }) {
+            controller.start()
+            awaitHosts()
+            controller.connect(laptop)
+            val connected = assertIs<AppState.Connected>(state)
+            connected.session.connection.first { it == ConnState.Online }
+            connected.session.canManage.first { it }
+
+            val view = controller.masterSwitch(laptop.id)!!.second
+            assertEquals(dev.ahpclient.state.MasterSwitchBlock.UNSUPPORTED_TYPE, (view as dev.ahpclient.state.MasterSwitchView.Shown).block)
+            assertEquals(null, dev.ahpclient.state.MasterSwitch.prompt(view, laptop.id, laptop.name, true))
+            assertEquals(dev.ahpclient.state.RootWriteResult.NotAllowed, controller.setAutomationsEnabled(dev.ahpclient.state.HostWideConfirmation(laptop.id, true)))
+            assertTrue(sentDispatches().isEmpty())
+        }
+    }
+
+    private fun Rig.sentDispatches() =
+        connectors.flatMap { it.sockets }.flatMap { it.sent }.filter { it["method"]?.jsonPrimitive?.content == "dispatchAction" }.map { it["params"]!!.jsonObject }
 }
