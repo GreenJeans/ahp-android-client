@@ -23,19 +23,22 @@ class CapabilityDeniedException(val method: String, val actionType: String?) :
  *   writable property by [checkContent], and annotation entries).
  * - [MANAGE]: INTERACT plus the commands in [MANAGE_COMMANDS], the queries in [MANAGE_QUERIES] and the actions in
  *   [MANAGE_ACTIONS]: read/archive/title flags, MCP server start/stop/background, `session/customizationToggled`,
- *   `session/workingDirectorySet` and `session/workingDirectoryRemoved`, `changeset/filesReviewChanged`, and the two
+ *   `session/workingDirectorySet` and `session/workingDirectoryRemoved`, `changeset/filesReviewChanged`, the two
  *   automation actions (`automation/updateRequested`, held to `changes.enabled` alone by [checkContent], and
- *   `automationRun/cancelRequested`).
+ *   `automationRun/cancelRequested`), and `root/configChanged` (held by [checkContent] to a merge of exactly one
+ *   [RootConfigKeys.WRITABLE] key; `replace` is refused outright).
  *
  * Admitted to MANAGE by decision, not by default: the MCP server controls (PR #30, `f56aef3`), the customization toggles
- * (`docs/protocol-completion-spec.md`, Slice 2, AC-P2.1), the working-directory actions (same spec, Slice 5, AC-P5.2) and
- * the automation actions (P7, PR #56, `286ac98`; same spec, Slice 7). Each is reversible and scoped to a session or
- * automation. See `docs/spec.md` for the table that mirrors this one.
+ * (`docs/protocol-completion-spec.md`, Slice 2, AC-P2.1), the working-directory actions (same spec, Slice 5, AC-P5.2), the
+ * automation actions (P7, PR #56, `286ac98`; same spec, Slice 7) and the root-config write (automations master switch;
+ * design record pinned `32ab770`, PR #83). Each is reversible and scoped to a session or automation, except the
+ * root-config write, which is host-wide by design and gated behind a host-wide confirmation in the UI. See
+ * `docs/spec.md` for the table that mirrors this one.
  *
  * Never allowed in any tier without a new decision: `authenticate`, `resource*` methods other than `resourceRead`,
  * `terminal/input` (and the other terminal actions and commands), `session/activeClientSet`, creating or removing an
- * automation, and any action type or method not listed above (including `root/configChanged` and
- * `session/workingDirectoryReplaced`): an unlisted name is refused before any bytes leave the device.
+ * automation, and any action type or method not listed above (including `session/workingDirectoryReplaced`): an unlisted
+ * name is refused before any bytes leave the device.
  */
 class CapabilityPolicy private constructor(
     val name: String,
