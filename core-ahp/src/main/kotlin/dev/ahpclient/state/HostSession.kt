@@ -155,6 +155,19 @@ class HostSession(
     /** What this host has refused on this connection, so the app stops offering it (see [HostRefusals]). Memory only; it goes with this session. */
     val refusals = HostRefusals()
 
+    /**
+     * Writes this host's root config (the automations master switch), merge-only and allowlisted, with the re-read on rejection or
+     * timeout (see [RootConfigWriter]). Bound to this host: a write can never land on another one.
+     */
+    val rootConfig = RootConfigWriter(
+        // Its own supervisor under the session's scope: a write outlives the screen that asked for it, and one that fails takes nothing else down.
+        scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job])),
+        config = { root.root.value?.config },
+        dispatchRoot = { action -> dispatch(ROOT_CHANNEL, action) },
+        resubscribeRoot = ::resubscribeRoot,
+        dropConnection = ::dropConnection,
+    )
+
     private class CacheTarget(val cache: SessionListCache, val key: String)
 
     private val cacheTarget = if (cache != null && cacheKey != null) CacheTarget(cache, cacheKey) else null
@@ -225,8 +238,14 @@ class HostSession(
     // Counts restart requests, so a connection made before one is never used after it.
     private val epoch = AtomicLong(0)
 
-    @Volatile
-    private var current: AhpConnection? = null
+    /** The live connection, as a flow so a re-read can wait for the next one; [current] is its value. */
+    private val liveConnection = MutableStateFlow<AhpConnection?>(null)
+
+    private var current: AhpConnection?
+        get() = liveConnection.value
+        set(value) {
+            liveConnection.value = value
+        }
     private var lastSeq = 0L
     private var job: Job? = null
 
@@ -248,6 +267,8 @@ class HostSession(
     fun stop() {
         job?.cancel()
         job = null
+        // A root-config write or its re-read ends with the session, at once; it schedules no reconnect.
+        rootConfig.cancel()
         cacheJob?.cancel()
         cacheJob = null
         current?.close()
@@ -540,6 +561,28 @@ class HostSession(
     }
 
     private fun live(): AhpConnection = current ?: throw IOException("Not connected to the host")
+
+    /**
+     * Subscribes to the root channel again on the live connection and re-seeds the root state from the fresh snapshot the host returns
+     * (a second `subscribe` on an already-subscribed channel is answered with a full snapshot and no side effects).
+     *
+     * @throws IOException when there is no connection or the host sent no root snapshot.
+     */
+    internal suspend fun resubscribeRoot() {
+        // A connection dropped under the write is being remade: the re-read goes to the next one (the caller bounds the wait).
+        val ahp = liveConnection.first { it != null }!!
+        val snapshot = ahp.subscribe(ROOT_CHANNEL).snapshot ?: throw IOException("The host sent no root snapshot")
+        if (snapshot.state !is SnapshotState.Root) throw IOException("The host sent no root snapshot")
+        applySnapshots(listOf(snapshot), ahp)
+    }
+
+    /**
+     * Ends the live connection as a drop would, so the supervisor reconnects it on its normal backoff schedule (unlike [restart], which
+     * reconnects at once). Nothing happens without a connection: one is already being made.
+     */
+    internal fun dropConnection() {
+        current?.close()
+    }
 
     /**
      * Reads the content a changed file's side points at. Internal on purpose: only code in this module, which hands it an

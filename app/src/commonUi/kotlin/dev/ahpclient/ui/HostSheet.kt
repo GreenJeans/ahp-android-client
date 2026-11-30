@@ -129,6 +129,8 @@ fun HostSheet(
     onDisconnectHost: ((String) -> Unit)? = null,
     /** Connects to the built-in interactive demo workspace. */
     onTryDemo: (() -> Unit)? = null,
+    /** Per-host controls drawn inside each connected host's card (the automations master switch); nothing by default. */
+    hostControls: @Composable (HostRef) -> Unit = {},
 ) {
     var adding by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { onRefresh() }
@@ -176,7 +178,7 @@ fun HostSheet(
                 // With more than one connected, the one shown is marked, and a tap on another brings it to the front without reconnecting.
                 val shown = host.id == connectedHost?.id
                 val focus: (() -> Unit)? = if (activeHosts.size > 1 && !shown) ({ pickHost(host); close() }) else null
-                ConnectedCard(host, conn, disconnectOne, color = card, onFocus = focus, shown = shown && activeHosts.size > 1)
+                ConnectedCard(host, conn, disconnectOne, color = card, onFocus = focus, shown = shown && activeHosts.size > 1, controls = { hostControls(host) })
             }
             // The heading is drawn only with something under it; with a host connected and nothing else to show, a plain line says so.
             if (listing) Column(verticalArrangement = Arrangement.spacedBy(Design.Gap)) {
@@ -252,20 +254,25 @@ internal fun ConnectedCard(
     color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     onFocus: (() -> Unit)? = null,
     shown: Boolean = false,
+    controls: @Composable () -> Unit = {},
 ) {
     TileCard(color = color, onClick = onFocus, onClickLabel = onFocus?.let { "Show ${host.name}" }, modifier = Modifier.testTag("connected_host")) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(AppIcons.Host, contentDescription = null)
-            Column(Modifier.weight(1f)) {
-                Text(host.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (connection != null) ConnectionLine(connection, Modifier.testTag("connection_status"))
-                if (shown) Text("Shown now", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.testTag("connected_host_shown"))
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(AppIcons.Host, contentDescription = null)
+                Column(Modifier.weight(1f)) {
+                    Text(host.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (connection != null) ConnectionLine(connection, Modifier.testTag("connection_status"))
+                    if (shown) Text("Shown now", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.testTag("connected_host_shown"))
+                }
+                TextButton(onClick = onDisconnect, modifier = Modifier.heightIn(min = 48.dp).testTag("disconnect")) { Text("Disconnect") }
             }
-            TextButton(onClick = onDisconnect, modifier = Modifier.heightIn(min = 48.dp).testTag("disconnect")) { Text("Disconnect") }
+            // Settings for this host alone (the automations master switch), bound to it whichever host is shown.
+            controls()
         }
     }
 }

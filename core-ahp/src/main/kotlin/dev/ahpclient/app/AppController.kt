@@ -14,6 +14,11 @@ import com.microsoft.agenthostprotocol.generated.AutomationRunLifecycleRunning
 import com.microsoft.agenthostprotocol.generated.ChatSource
 import com.microsoft.agenthostprotocol.generated.Message
 import dev.ahpclient.state.Automations
+import dev.ahpclient.state.HostWideConfirmation
+import dev.ahpclient.state.MasterSwitch
+import dev.ahpclient.state.MasterSwitchBlock
+import dev.ahpclient.state.MasterSwitchView
+import dev.ahpclient.state.RootWriteResult
 import dev.ahpclient.auth.DeviceFlowResult
 import dev.ahpclient.auth.GitHubAuthException
 import dev.ahpclient.auth.GitHubDeviceAuth
@@ -1013,6 +1018,41 @@ class AppController(
             session.closeChannel(Automations.CHANNEL)
         }
     }
+
+    /**
+     * The automations master switch on one connected host, as [MasterSwitch.view] sees it now, with that host's own session. Null when
+     * [hostId] is not connected. The relay inputs are left at their closed defaults: no source for them exists yet.
+     */
+    fun masterSwitch(hostId: String): Pair<ConnectedHost, MasterSwitchView>? {
+        val target = connectedHost(hostId) ?: return null
+        val session = target.session
+        return target to MasterSwitch.view(
+            automations = session.automations.value,
+            root = session.root.root.value,
+            transport = target.host.transport,
+            connection = session.connection.value,
+            canManage = session.canManage.value,
+            pending = session.rootConfig.pending.value,
+        )
+    }
+
+    /**
+     * Turns the automations master switch on or off on the host the [confirmation] names: only from a yes to the host-wide confirm
+     * ([MasterSwitch.prompt]), and bound to that host, never the focused one. Sent only when the switch is still shown and writable there
+     * (connected, manage tier, a boolean key that is allowlisted and not read-only, and not over a relay until relay writes are proven),
+     * merge-only, and never shown as done before the host's echo.
+     */
+    suspend fun setAutomationsEnabled(confirmation: HostWideConfirmation): RootWriteResult {
+        val (target, view) = masterSwitch(confirmation.hostId) ?: return RootWriteResult.NotAllowed
+        if (view !is MasterSwitchView.Shown) return RootWriteResult.NotAllowed
+        if (view.block == MasterSwitchBlock.PENDING) return RootWriteResult.Busy
+        if (!view.writable) return RootWriteResult.NotAllowed
+        return target.session.rootConfig.setBoolean(MasterSwitch.KEY, confirmation.enabled)
+    }
+
+    private fun connectedHost(hostId: String): ConnectedHost? =
+        _connectedHosts.value.firstOrNull { it.host.id == hostId }
+            ?: (_state.value as? AppState.Connected)?.takeIf { it.host.id == hostId }?.let { ConnectedHost(it.host, it.session) }
 
     private suspend fun dispatchManaged(session: HostSession, uri: String, action: com.microsoft.agenthostprotocol.generated.StateAction): ManageResult =
         try {

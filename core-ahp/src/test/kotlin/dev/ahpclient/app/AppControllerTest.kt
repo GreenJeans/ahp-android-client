@@ -2830,6 +2830,33 @@ class AppControllerTest {
         }
     }
 
+    @Test
+    fun `over a tunnel the master switch is shown read-only over relay, even on the manage tier, and nothing is sent`() = runTest {
+        withRig(script = { HostScript(automations = AUTOMATIONS_CAPABILITY, rootConfig = dev.ahpclient.state.rootConfigJson(value = true)) }, interaction = managing) {
+            val connected = connectToFirstHost()
+            connected.session.canManage.first { it }
+
+            val view = assertIs<dev.ahpclient.state.MasterSwitchView.Shown>(controller.masterSwitch(connected.host.id)!!.second)
+            assertEquals(dev.ahpclient.state.MasterSwitchBlock.RELAY_READ_ONLY, view.block)
+            assertTrue(view.on)
+            assertEquals(null, dev.ahpclient.state.MasterSwitch.prompt(view, connected.host.id, connected.host.name, false), "no confirm over relay")
+            assertEquals(dev.ahpclient.state.RootWriteResult.NotAllowed, controller.setAutomationsEnabled(dev.ahpclient.state.HostWideConfirmation(connected.host.id, false)))
+            assertTrue(requests("dispatchAction").isEmpty())
+        }
+    }
+
+    @Test
+    fun `a tunnel host without automations, or without the key in its schema, has no master switch`() = runTest {
+        withRig(script = { HostScript(rootConfig = dev.ahpclient.state.rootConfigJson()) }, interaction = managing) {
+            val connected = connectToFirstHost()
+            assertEquals(dev.ahpclient.state.MasterSwitchView.Hidden, controller.masterSwitch(connected.host.id)!!.second)
+        }
+        withRig(script = { HostScript(automations = AUTOMATIONS_CAPABILITY, rootConfig = dev.ahpclient.state.rootConfigJson(withKey = false)) }, interaction = managing) {
+            val connected = connectToFirstHost()
+            assertEquals(dev.ahpclient.state.MasterSwitchView.Hidden, controller.masterSwitch(connected.host.id)!!.second)
+        }
+    }
+
     // ---- looking after sessions ----------------------------------------------------------------------------------
 
     private val managing get() = InteractionConsent(FakeInteractionSettings(saved = true), supported = true, managementSettings = FakeInteractionSettings(saved = true))

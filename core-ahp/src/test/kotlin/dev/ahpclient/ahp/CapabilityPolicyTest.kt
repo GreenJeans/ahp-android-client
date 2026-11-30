@@ -130,6 +130,7 @@ class CapabilityPolicyTest {
     private val manageActions = setOf(
         "automation/updateRequested",
         "automationRun/cancelRequested",
+        "root/configChanged",
         "session/isReadChanged",
         "session/isArchivedChanged",
         "session/titleChanged",
@@ -214,6 +215,50 @@ class CapabilityPolicyTest {
         denied.filter { it != "dispatchAction" && it !in manageCommands && it !in manageQueries }.forEach { method ->
             assertFailsWith<CapabilityDeniedException>(method) { CapabilityPolicy.MANAGE.check(method) }
             assertFailsWith<CapabilityDeniedException>(method) { CapabilityPolicy.MANAGE.check(method, "session/isReadChanged") }
+        }
+    }
+
+    private fun rootChange(json: String) = kotlinx.serialization.json.Json.parseToJsonElement(json) as kotlinx.serialization.json.JsonObject
+
+    @Test
+    fun `root config changes are MANAGE only`() {
+        CapabilityPolicy.MANAGE.check("dispatchAction", "root/configChanged")
+        assertFailsWith<CapabilityDeniedException> { CapabilityPolicy.INTERACT.check("dispatchAction", "root/configChanged") }
+        assertFailsWith<CapabilityDeniedException> { CapabilityPolicy.READ.check("dispatchAction", "root/configChanged") }
+    }
+
+    @Test
+    fun `a root config change is allowed only as a merge of automationsEnabled to a boolean`() {
+        CapabilityPolicy.MANAGE.checkContent("root/configChanged", rootChange("""{"type":"root/configChanged","config":{"automationsEnabled":true}}"""))
+        CapabilityPolicy.MANAGE.checkContent("root/configChanged", rootChange("""{"type":"root/configChanged","config":{"automationsEnabled":false}}"""))
+    }
+
+    @Test
+    fun `replace is never allowed on a root config change, true or false`() {
+        listOf("true", "false", "null", "\"true\"").forEach { replace ->
+            assertFailsWith<CapabilityDeniedException>(replace) {
+                CapabilityPolicy.MANAGE.checkContent("root/configChanged", rootChange("""{"type":"root/configChanged","config":{"automationsEnabled":true},"replace":$replace}"""))
+            }
+        }
+    }
+
+    @Test
+    fun `a root config change of any other key, more than one key, or a non-boolean is refused`() {
+        listOf(
+            """{"type":"root/configChanged","config":{"globalAutoApproveEnabled":true}}""",
+            """{"type":"root/configChanged","config":{"terminalAutoApproveEnabled":true}}""",
+            """{"type":"root/configChanged","config":{"editTelemetryEnabled":false}}""",
+            """{"type":"root/configChanged","config":{"automationsEnabled":true,"globalAutoApproveEnabled":true}}""",
+            """{"type":"root/configChanged","config":{}}""",
+            """{"type":"root/configChanged","config":{"automationsEnabled":"true"}}""",
+            """{"type":"root/configChanged","config":{"automationsEnabled":1}}""",
+            """{"type":"root/configChanged","config":{"automationsEnabled":null}}""",
+            """{"type":"root/configChanged","config":{"automationsEnabled":{"on":true}}}""",
+            """{"type":"root/configChanged","config":[]}""",
+            """{"type":"root/configChanged"}""",
+            """{"type":"root/configChanged","config":{"automationsEnabled":true},"extra":1}""",
+        ).forEach { json ->
+            assertFailsWith<CapabilityDeniedException>(json) { CapabilityPolicy.MANAGE.checkContent("root/configChanged", rootChange(json)) }
         }
     }
 }

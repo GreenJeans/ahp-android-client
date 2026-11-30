@@ -367,6 +367,9 @@ private fun Shell(
                 controller = controller,
                 onOpenSession = { uri -> automationsOpen = false; showSession(uri) },
                 onDismiss = { automationsOpen = false },
+                host = connected.host,
+                // The master switch lives on the host's card in the hosts sheet; the sheet's status line leads there.
+                onOpenMasterSwitch = { automationsOpen = false; hostSheet = true },
             )
         }
         when (page) {
@@ -518,6 +521,12 @@ private fun Shell(
             onConnectHost = controller::connectHost,
             onDisconnectHost = controller::disconnectHost,
             onTryDemo = controller::openDemoWorkspace,
+            // The automations master switch sits in each connected host's own card, and writes to that host only.
+            hostControls = { host ->
+                activeHostList.firstOrNull { it.host.id == host.id }?.let { entry ->
+                    MasterSwitchRow(entry.host, entry.session) { confirmation -> controller.setAutomationsEnabled(confirmation) }
+                }
+            },
         )
     }
     if (hosts.signInStep !is SignInStep.Idle) {
