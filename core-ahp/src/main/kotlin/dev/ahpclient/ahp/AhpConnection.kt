@@ -38,7 +38,6 @@ import com.microsoft.agenthostprotocol.generated.SessionConfigCompletionsParams
 import com.microsoft.agenthostprotocol.generated.SessionConfigCompletionsResult
 import com.microsoft.agenthostprotocol.generated.ResourceReadParams
 import com.microsoft.agenthostprotocol.generated.ResourceReadResult
-import com.microsoft.agenthostprotocol.generated.SUPPORTED_PROTOCOL_VERSIONS
 import com.microsoft.agenthostprotocol.generated.Snapshot
 import com.microsoft.agenthostprotocol.generated.SnapshotState
 import com.microsoft.agenthostprotocol.generated.StateAction
@@ -159,6 +158,18 @@ class AhpConnection(
     var lastServerSeq: Long = initialServerSeq
         private set
 
+    /**
+     * The protocol version this client's session runs at: the one the host chose in [initialize], or the one a [reconnect] resumes. Null
+     * until then, which the version gates ([ProtocolVersions]) treat as too old for any 1.1.0 feature. Settable within the module only so
+     * tests can stand a connection up at a version without an `initialize` round trip.
+     */
+    @Volatile
+    var protocolVersion: String? = null
+        internal set
+
+    /** Whether `chat/configChanged` may be sent on this connection: the negotiated version has it (1.1.0). */
+    val canWriteChatConfig: Boolean get() = ProtocolVersions.allowsAction(protocolVersion, CapabilityPolicy.CHAT_CONFIG_CHANGED)
+
     val notifications: Flow<ServerNotification> = inbox.receiveAsFlow()
 
     /** Whether this connection's tier lets it send any action at all. */
@@ -174,23 +185,31 @@ class AhpConnection(
     suspend fun initialize(clientInfo: Implementation, subscriptions: List<String> = listOf(ROOT_CHANNEL)): InitializeResult {
         val params = InitializeParams(
             channel = ROOT_CHANNEL,
-            protocolVersions = SUPPORTED_PROTOCOL_VERSIONS,
+            protocolVersions = ProtocolVersions.OFFERED,
             clientId = clientId,
             clientInfo = clientInfo,
             initialSubscriptions = subscriptions,
         )
         val result = request("initialize", InitializeParams.serializer(), params, InitializeResult.serializer())
         lastServerSeq = result.serverSeq
+        protocolVersion = result.protocolVersion
         return result
     }
 
-    suspend fun reconnect(subscriptions: List<String>): ReconnectResult =
-        request(
+    /**
+     * Resumes this client's session on a new socket. The reply names no protocol version: the session keeps the one its `initialize`
+     * negotiated, which the caller passes as [protocolVersion] (null if unknown, which gates every 1.1.0 feature off).
+     */
+    suspend fun reconnect(subscriptions: List<String>, protocolVersion: String?): ReconnectResult {
+        val result = request(
             "reconnect",
             ReconnectParams.serializer(),
             ReconnectParams(channel = ROOT_CHANNEL, clientId = clientId, lastSeenServerSeq = lastServerSeq, subscriptions = subscriptions),
             ReconnectResult.serializer(),
         )
+        this.protocolVersion = protocolVersion
+        return result
+    }
 
     suspend fun listSessions(cursor: String? = null, limit: Long? = null): ListSessionsResult =
         request("listSessions", ListSessionsParams.serializer(), ListSessionsParams(channel = ROOT_CHANNEL, limit = limit, cursor = cursor), ListSessionsResult.serializer())
@@ -202,10 +221,12 @@ class AhpConnection(
      * `subscribe` for a chat, offering windowed delivery ([ChannelWindow.CHAT_RECEIVE]), so a chat too long for one message arrives in
      * fragments. A host that does not take the offer answers as before, with the snapshot. One that takes it answers without one, and the
      * snapshot follows as [ServerNotification.ChannelSnapshot]. A chat that is already windowed here is not asked for again: its snapshot
-     * is on its way. Limits the host should not have given end in [AhpException.Protocol], with the chat unsubscribed.
+     * is on its way. Limits the host should not have given end in [AhpException.Protocol], with the chat unsubscribed. Windowed delivery
+     * is protocol 1.1.0: on a connection that negotiated less, nothing is offered and the chat is subscribed as before.
      */
     suspend fun subscribeChat(channel: String, view: SubscribeView? = null): ChatSubscription {
         if (windows.containsKey(channel)) return ChatSubscription.Windowed
+        if (!ProtocolVersions.allowsWindowedDelivery(protocolVersion)) return ChatSubscription.Ordinary(subscribe(channel, view).snapshot)
         val params = json.encodeToJsonElement(SubscribeParams.serializer(), SubscribeParams(channel = channel, view = view)).jsonObject
         val offered = JsonObject(params + ("flowControl" to buildJsonObject { put("receive", ChannelWindow.CHAT_RECEIVE.toJson()) }))
         val result = requestRaw("subscribe", offered, windowOffer = channel to ChannelWindow.CHAT_RECEIVE)
@@ -386,8 +407,8 @@ class AhpConnection(
     /**
      * Sends one client action, a notification the host answers by echoing it back on the channel (accepted, with this
      * client's `origin`) or with a rejection reason. Refused with [CapabilityDeniedException], before anything is sent,
-     * unless the tier lists this action type. [clientSeq] is chosen by the caller, who owns the client's identity, so it
-     * can stay increasing across connections.
+     * unless the tier lists this action type, or with [ProtocolVersionDeniedException] when the type is newer than [protocolVersion].
+     * [clientSeq] is chosen by the caller, who owns the client's identity, so it can stay increasing across connections.
      *
      * @throws AhpException.ConnectionClosed when the socket is gone, so an action that never left the device is never reported as sent.
      */
@@ -397,6 +418,8 @@ class AhpConnection(
         policy.check(CapabilityPolicy.DISPATCH_ACTION, type)
         // An action that cannot be written out cannot be checked, so it is refused rather than sent.
         policy.checkContent(type, encoded ?: throw CapabilityDeniedException(CapabilityPolicy.DISPATCH_ACTION, type))
+        // An action newer than the version this connection negotiated is not this app's to send on it, whatever a lenient host accepts.
+        if (!ProtocolVersions.allowsAction(protocolVersion, type)) throw ProtocolVersionDeniedException(type, protocolVersion)
         closedBy.get()?.let { throw it }
         val frame = buildJsonObject {
             put("jsonrpc", "2.0")

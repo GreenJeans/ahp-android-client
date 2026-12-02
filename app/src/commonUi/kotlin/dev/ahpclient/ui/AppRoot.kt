@@ -789,7 +789,11 @@ private fun OpenChatView(
     val agentInUse = CustomAgents.inUse(chatState)
     // The chat's own settings sit over the session's, so what is shown is what the host has in force for this chat.
     val ownConfig by chat.store.ownConfig.collectAsStateWithLifecycle()
-    val config = remember(sessionState, chat.uri, chatMutable, ownConfig) { ChatConfig.view(sessionState, chat.uri, chatMutable, ownConfig) }
+    // `chat/configChanged` is protocol 1.1.0: on a connection that negotiated less, the settings are shown read-only.
+    val canWriteChatConfig by session.canWriteChatConfig.collectAsStateWithLifecycle()
+    val config = remember(sessionState, chat.uri, chatMutable, ownConfig, canWriteChatConfig) {
+        ChatConfig.view(sessionState, chat.uri, chatMutable, ownConfig, canWriteChatConfig)
+    }
     val canFork = remember(controller.manager, sessionState, sessionUri, canManage, screen) {
         !screen && canManage && controller.manager.canFork(sessionUri)
     }

@@ -3,6 +3,7 @@ package dev.ahpclient.probe
 import dev.ahpclient.ahp.AhpConnection
 import dev.ahpclient.ahp.AhpException
 import dev.ahpclient.ahp.CapabilityPolicy
+import dev.ahpclient.ahp.ProtocolVersions
 import dev.ahpclient.ahp.ServerNotification
 import dev.ahpclient.auth.DeviceFlowResult
 import dev.ahpclient.auth.GitHubAuthException
@@ -24,7 +25,6 @@ import dev.ahpclient.tunnel.TunnelInfo
 import dev.ahpclient.tunnel.UpgradeRejectedException
 import com.microsoft.agenthostprotocol.Ahp
 import com.microsoft.agenthostprotocol.generated.Implementation
-import com.microsoft.agenthostprotocol.generated.SUPPORTED_PROTOCOL_VERSIONS
 import com.microsoft.agenthostprotocol.generated.SessionSummary
 import com.microsoft.agenthostprotocol.generated.SnapshotState
 import com.microsoft.agenthostprotocol.generated.StateAction
@@ -209,7 +209,7 @@ internal class Probe(private val args: ProbeArgs, private val out: (String) -> U
     private suspend fun observe(ahp: AhpConnection) {
         val init = ahp.initialize(Implementation(name = "ahp-android-client-probe", version = "0.1.0"))
         log("PASS", "AHP initialize OK — host chose protocol ${init.protocolVersion}, server ${init.serverInfo?.name ?: "?"} ${init.serverInfo?.version.orEmpty()}, serverSeq ${init.serverSeq}".trim())
-        log("info", "offered protocol versions $SUPPORTED_PROTOCOL_VERSIONS")
+        log("info", "offered protocol versions ${ProtocolVersions.OFFERED}")
         init.snapshots.forEach { snapshot ->
             val state = Ahp.json.encodeToJsonElement(com.microsoft.agenthostprotocol.generated.SnapshotState.serializer(), snapshot.state)
             log("", "  snapshot ${snapshot.resource} fromSeq=${snapshot.fromSeq} state keys: ${(state as? kotlinx.serialization.json.JsonObject)?.keyNames() ?: "?"}")

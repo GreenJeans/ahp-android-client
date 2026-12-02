@@ -33,8 +33,9 @@ class WindowedDeliveryTest {
     private val chat = "ahp-chat:/00000000-0000-4000-8000-0000000000w1"
     private val other = "ahp-chat:/00000000-0000-4000-8000-0000000000w2"
 
+    // Negotiated at 1.1.0 deliberately: windowed delivery is a 1.1.0 feature and is not offered below it (see ProtocolVersionGateTest).
     private fun TestScope.connection(socket: FakeSocket, policy: CapabilityPolicy = CapabilityPolicy.READ) =
-        AhpConnection(socket, backgroundScope, policy, clientId = "client-1")
+        AhpConnection(socket, backgroundScope, policy, clientId = "client-1").also { it.protocolVersion = "1.1.0" }
 
     private fun accepted(window: Long = 4096, frame: Long = 1024, hostWindow: Long = 1_048_576, hostFrame: Long = 16_777_216) =
         """{"flowControl":{"clientReceive":{"windowBytes":$window,"maximumFrameBytes":$frame},"hostReceive":{"windowBytes":$hostWindow,"maximumFrameBytes":$hostFrame}}}"""

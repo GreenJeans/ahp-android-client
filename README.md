@@ -125,7 +125,7 @@ local: `captures/` is gitignored. The device code lasts 15 minutes; approve it a
 
 | Dependency | Version | Note |
 |---|---|---|
-| `com.microsoft.agenthostprotocol:agent-host-protocol` | 1.0.0 | Offers protocol `1.0.0` and `0.9.0`; the VS Code host chose `1.0.0` in every live run on 2026-10-22 (`0.9.0` on 2026-10-21) |
+| `com.microsoft.agenthostprotocol:agent-host-protocol` | 1.1.0 (vendored sources, `core-ahp/src/ahpProtocol/`) | Library vendored at 1.1.0; Hostline offers protocol `1.1.0`, `1.0.0` and `0.9.0` (`ProtocolVersions.OFFERED`; the library's own list omits `1.1.0`). `chat/configChanged` and windowed delivery are 1.1.0 features and are used only when the host negotiates 1.1.0. Earlier: the VS Code host chose `1.0.0` in every live run on 2026-10-22 (`0.9.0` on 2026-10-21) when offered `1.0.0`/`0.9.0` |
 | Kotlin | 2.4.21 | |
 | OkHttp | 5.5.1 | HTTP and WebSocket |
 | Gradle | 9.8.2 | Wrapper checked in |

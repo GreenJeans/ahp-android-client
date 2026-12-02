@@ -47,7 +47,7 @@ class AhpConnectionTest {
         """{"jsonrpc":"2.0","method":"action","params":{"channel":"ahp-session:/abc","action":{"type":"session/titleChanged","title":"$title"},"serverSeq":$seq}}"""
 
     @Test
-    fun `initialize offers both protocol versions and subscribes to the root channel`() = runTest {
+    fun `initialize offers 1_1_0, 1_0_0 and 0_9_0 and subscribes to the root channel`() = runTest {
         val socket = FakeSocket { method, id, _ -> if (method == "initialize") result(id, initResult) else null }
         val connection = connection(socket)
 
@@ -59,11 +59,12 @@ class AhpConnectionTest {
         assertEquals("initialize", frame["method"]!!.jsonPrimitive.content)
         val params = frame["params"]!!.jsonObject
         assertEquals("ahp-root://", params["channel"]!!.jsonPrimitive.content)
-        assertEquals(listOf("1.0.0", "0.9.0"), params["protocolVersions"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf("1.1.0", "1.0.0", "0.9.0"), params["protocolVersions"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals("client-1", params["clientId"]!!.jsonPrimitive.content)
         assertEquals("ahp-android-client", params["clientInfo"]!!.jsonObject["name"]!!.jsonPrimitive.content)
         assertEquals(listOf("ahp-root://"), params["initialSubscriptions"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals("0.9.0", result.protocolVersion)
+        assertEquals("0.9.0", connection.protocolVersion, "the connection records the version the host chose")
         assertEquals(43087L, connection.lastServerSeq)
     }
 
@@ -149,7 +150,8 @@ class AhpConnectionTest {
     @Test
     fun `a chat's setting is sent as one allowed property and word, and only then`() = runTest {
         val socket = FakeSocket()
-        val connection = connection(socket, policy = CapabilityPolicy.INTERACT)
+        // Negotiated at 1.1.0 deliberately: `chat/configChanged` is a 1.1.0 action (see ProtocolVersionGateTest for below it).
+        val connection = connection(socket, policy = CapabilityPolicy.INTERACT).also { it.protocolVersion = "1.1.0" }
 
         connection.dispatchAction("ahp-chat:/a", configChange("""{"type":"chat/configChanged","config":{"mode":"plan"}}"""), clientSeq = 7)
 
@@ -552,7 +554,7 @@ class AhpConnectionTest {
 
         val failure = assertFailsWith<AhpException.UnsupportedProtocolVersion> { connection(socket).initialize(clientInfo) }
 
-        assertEquals(listOf("1.0.0", "0.9.0"), failure.offered)
+        assertEquals(listOf("1.1.0", "1.0.0", "0.9.0"), failure.offered)
         assertEquals(listOf("2.0.0"), failure.supported)
     }
 
@@ -622,7 +624,7 @@ class AhpConnectionTest {
         connection.subscribe("ahp-session:/a")
         connection.fetchTurns("ahp-chat:/a")
         connection.ping()
-        connection.reconnect(listOf("ahp-root://"))
+        connection.reconnect(listOf("ahp-root://"), protocolVersion = "1.1.0")
         connection.unsubscribe("ahp-session:/a")
 
         val readTier = setOf("initialize", "reconnect", "ping", "subscribe", "unsubscribe", "listSessions", "fetchTurns")
@@ -635,7 +637,7 @@ class AhpConnectionTest {
         val socket = FakeSocket { method, id, _ -> if (method == "reconnect") result(id, """{"type":"replay","actions":[],"missing":[]}""") else null }
         val connection = connection(socket, serverSeq = 99)
 
-        connection.reconnect(listOf("ahp-root://", "ahp-session:/a"))
+        connection.reconnect(listOf("ahp-root://", "ahp-session:/a"), protocolVersion = "1.1.0")
 
         val params = socket.sent.single()["params"]!!.jsonObject
         assertEquals("client-1", params["clientId"]!!.jsonPrimitive.content)
