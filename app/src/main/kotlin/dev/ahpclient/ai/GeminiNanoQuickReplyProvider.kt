@@ -10,6 +10,7 @@ import com.google.mlkit.genai.prompt.SystemInstruction
 import com.google.mlkit.genai.prompt.TextPart
 import dev.ahpclient.auth.Secret
 import dev.ahpclient.data.UiSettings
+import dev.ahpclient.http.QuickReplyHttp
 import dev.ahpclient.security.DirectHostVault
 import dev.ahpclient.state.AiProviderKind
 import dev.ahpclient.state.GoogleAiConfig
@@ -42,12 +43,15 @@ import okhttp3.RequestBody.Companion.toRequestBody
  */
 class GeminiNanoQuickReplyProvider(
     private val scope: CoroutineScope,
-    private val http: OkHttpClient? = null,
+    http: OkHttpClient? = null,
     private val ui: UiSettings? = null,
     private val apiKeyVault: DirectHostVault? = null,
     private val modelFactory: () -> GenerativeModel = { Generation.getClient() },
     private val baseUrl: String = DEFAULT_GEMINI_BASE_URL,
 ) : QuickReplyController {
+
+    /** Never follows a redirect, whatever client was passed in: the key only goes to the endpoint [QuickReplies.endpointRefusal] checked. */
+    private val http: OkHttpClient? = http?.let(QuickReplyHttp::client)
 
     private val _status = MutableStateFlow(NanoStatus.CHECKING)
     override val status: StateFlow<NanoStatus> = _status.asStateFlow()
@@ -88,6 +92,7 @@ class GeminiNanoQuickReplyProvider(
         endpointUrl: String,
     ): Boolean = withContext(Dispatchers.IO) {
         val settings = ui ?: return@withContext false
+        if (QuickReplies.endpointRefusal(endpointUrl.trim().ifEmpty { providerKind.defaultBaseUrl }) != null) return@withContext false
         val vault = apiKeyVault
         val trimmedKey = newApiKey?.trim().orEmpty()
         val hasKeyNow = if (vault != null) {
@@ -174,8 +179,12 @@ class GeminiNanoQuickReplyProvider(
                 }
             }
 
+            QuickReplies.endpointRefusal(request.url.toString())?.let { return@withContext Result.failure(IllegalStateException(it)) }
             client.newCall(request).execute().use { response ->
                 val body = response.body.string()
+                if (response.code in 300..399) {
+                    return@withContext Result.failure(IllegalStateException(QuickReplies.describeRedirect(response.code)))
+                }
                 if (!response.isSuccessful) {
                     return@withContext Result.failure(
                         IllegalStateException(QuickReplies.extractApiErrorMessage(response.code, body)),
@@ -331,8 +340,10 @@ class GeminiNanoQuickReplyProvider(
                 }
             }
 
+            QuickReplies.endpointRefusal(request.url.toString())?.let { return failWith(it) }
             client.newCall(request).execute().use { response ->
                 val body = response.body.string()
+                if (response.code in 300..399) return failWith(QuickReplies.describeRedirect(response.code))
                 if (!response.isSuccessful) {
                     return failWith(QuickReplies.extractApiErrorMessage(response.code, body))
                 }

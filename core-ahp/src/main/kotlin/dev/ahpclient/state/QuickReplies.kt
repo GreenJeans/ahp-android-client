@@ -1,5 +1,7 @@
 package dev.ahpclient.state
 
+import dev.ahpclient.direct.HostAddress
+import dev.ahpclient.platform.parseUri
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -479,6 +481,37 @@ object QuickReplies {
             null
         }
     }
+
+    /**
+     * Why an AI endpoint may not be sent a request, or null when it may. Every request there carries the person's API key and the
+     * agent's text, so an endpoint is allowed when it is
+     * - `https://`, to any host; or
+     * - `http://` to this phone or a private network address, by the same rule as a `ws://` direct host ([HostAddress.isPrivate]),
+     *   which is how a local Ollama or LM Studio is reached.
+     *
+     * `http://` to a name other than `localhost` is refused, as it is for direct hosts: a name cannot be known to be private without a
+     * lookup. This is checked on the exact URL just before each request, so an endpoint saved before the rule existed is never sent anything,
+     * and the request follows no redirect ([dev.ahpclient.http.quickReplyHttpTransport]), so no other address is sent anything either.
+     */
+    fun endpointRefusal(url: String): String? {
+        val uri = parseUri(url.trim()) ?: return "That endpoint is not a valid address."
+        val host = uri.host?.takeIf { it.isNotEmpty() } ?: return "That endpoint has no usable host name."
+        return when (uri.scheme?.lowercase()) {
+            "https" -> null
+            "http" -> if (HostAddress.isPrivate(host)) null else
+                "http:// is not encrypted and would expose your API key and messages, so it is only allowed to this phone or a " +
+                    "private network address (10.x, 172.16-31.x, 192.168.x, 100.64-127.x, or localhost). Use https:// for anything else."
+            else -> "The endpoint must start with https:// (or http:// for this phone or a private network address)."
+        }
+    }
+
+    /**
+     * The error for a 3xx from an AI endpoint. Quick-reply requests never follow a redirect ([dev.ahpclient.http.quickReplyHttpTransport]),
+     * because the key and the prompt would go to an address that [endpointRefusal] never checked.
+     */
+    fun describeRedirect(httpCode: Int): String =
+        "The endpoint answered with a redirect (HTTP $httpCode). Quick replies do not follow redirects, so your API key only goes to " +
+            "the address you entered. Enter the endpoint's final address instead."
 
     /**
      * Resolves an OpenAI-compatible endpoint URL (e.g. `/chat/completions` or `/models`) from a user-provided [baseUrl],

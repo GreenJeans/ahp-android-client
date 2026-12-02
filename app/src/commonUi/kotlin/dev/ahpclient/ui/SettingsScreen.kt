@@ -967,6 +967,10 @@ private fun GoogleProviderConfigDialog(
                         errorMessage = "Enter an API key for ${providerKind.label} (or switch to OpenAI / Local for keyless local models)."
                         return@Button
                     }
+                    QuickReplies.endpointRefusal(baseUrl.trim().ifEmpty { providerKind.defaultBaseUrl })?.let {
+                        errorMessage = it
+                        return@Button
+                    }
                     saving = true
                     errorMessage = null
                     scope.launch {

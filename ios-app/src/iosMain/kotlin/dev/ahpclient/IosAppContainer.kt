@@ -27,6 +27,7 @@ import dev.ahpclient.data.PrefsLastHostStore
 import dev.ahpclient.data.PrefsMonitorSettings
 import dev.ahpclient.data.UiSettings
 import dev.ahpclient.http.IosHttpTransport
+import dev.ahpclient.http.quickReplyHttpTransport
 import dev.ahpclient.monitor.IosMonitorService
 import dev.ahpclient.monitor.IosNetworkMonitor
 import dev.ahpclient.monitor.IosNotificationCategories
@@ -138,7 +139,7 @@ class IosAppContainer(
     val quickReplyProvider: QuickReplyController by lazy {
         CloudQuickReplyController(
             scope = appScope,
-            transport = http,
+            transport = quickReplyHttpTransport(),
             ui = ui,
             apiKeyVault = googleAiVault,
         )

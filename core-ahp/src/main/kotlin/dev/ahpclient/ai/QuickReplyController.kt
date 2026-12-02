@@ -3,7 +3,7 @@ package dev.ahpclient.ai
 import dev.ahpclient.auth.Secret
 import dev.ahpclient.data.UiSettings
 import dev.ahpclient.http.HttpTransport
-import dev.ahpclient.http.defaultHttpTransport
+import dev.ahpclient.http.quickReplyHttpTransport
 import dev.ahpclient.platform.platformSynchronized
 import dev.ahpclient.platform.urlEncodeUtf8
 import dev.ahpclient.security.DirectHostVault
@@ -59,11 +59,12 @@ interface QuickReplyController : QuickReplyProvider {
 
 /**
  * Multiplatform [QuickReplyController] supporting Google Gemini, OpenAI-compatible (Ollama, LM Studio, OpenRouter, OpenAI),
- * and Anthropic endpoints via [HttpTransport] (used directly on iOS).
+ * and Anthropic endpoints via [HttpTransport] (used directly on iOS). [transport] must not follow redirects
+ * ([quickReplyHttpTransport], the default); a 3xx is reported as an error.
  */
 class CloudQuickReplyController(
     private val scope: CoroutineScope,
-    private val transport: HttpTransport = defaultHttpTransport(),
+    private val transport: HttpTransport = quickReplyHttpTransport(),
     private val ui: UiSettings? = null,
     private val apiKeyVault: DirectHostVault? = null,
     private val baseUrl: String = DEFAULT_GEMINI_BASE_URL,
@@ -101,6 +102,7 @@ class CloudQuickReplyController(
         endpointUrl: String,
     ): Boolean {
         val settings = ui ?: return false
+        if (QuickReplies.endpointRefusal(endpointUrl.trim().ifEmpty { providerKind.defaultBaseUrl }) != null) return false
         val vault = apiKeyVault
         val trimmedKey = newApiKey?.trim().orEmpty()
         val hasKeyNow = if (vault != null) {
@@ -173,7 +175,9 @@ class CloudQuickReplyController(
                     "$effectiveBase/v1/models" to h
                 }
             }
+            QuickReplies.endpointRefusal(url)?.let { return Result.failure(IllegalStateException(it)) }
             val response = transport.get(url, headers)
+            if (response.code in 300..399) return Result.failure(IllegalStateException(QuickReplies.describeRedirect(response.code)))
             if (response.code !in 200..299) {
                 return Result.failure(IllegalStateException(QuickReplies.extractApiErrorMessage(response.code, response.body)))
             }
@@ -261,7 +265,9 @@ class CloudQuickReplyController(
                     )
                 }
             }
+            QuickReplies.endpointRefusal(url)?.let { return failWith(it) }
             val response = transport.postJson(url, headers, bodyJson)
+            if (response.code in 300..399) return failWith(QuickReplies.describeRedirect(response.code))
             if (response.code !in 200..299) {
                 return failWith(QuickReplies.extractApiErrorMessage(response.code, response.body))
             }
