@@ -36,6 +36,14 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Tool tests (redaction check, notification latency)
+        run: node --test tools/*.test.mjs
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:

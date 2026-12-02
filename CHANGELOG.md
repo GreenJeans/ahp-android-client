@@ -5,6 +5,9 @@
 ### Protocol negotiation
 - **Negotiates up to AHP 1.1.0**: `initialize` now offers `1.1.0`, `1.0.0`, `0.9.0` (library vendored at 1.1.0, whose own `SUPPORTED_PROTOCOL_VERSIONS` omits 1.1.0, so earlier builds offered only `1.0.0`/`0.9.0` and every host settled on 1.0.0).
 - **1.1.0 features gated on the negotiated version**: `chat/configChanged` (the chat's mode and approvals) and windowed delivery (`flowControl` on `subscribe`, `channel/credit`) are sent only when the host negotiates 1.1.0, as the spec requires. At 1.0.0 the chat's mode and approvals show read-only and chats load without windowed delivery. `root/configChanged` (the automations switch) is a 0.1.0 action and is unaffected. Receiving is unchanged.
+- **Automations master switch** (#83).
+- **Quick replies: prompt-injection guard** (#85): agent text is delimited in the quick-reply prompt and a data-not-instructions guard is always appended.
+- **Policy reconcile** (#87, #88): the capability policy and its docs in `docs/spec.md` were reconciled (e.g. `root/configChanged` is MANAGE-admitted).
 
 ## v0.2.4 (`versionCode 7`) — 2026-11-27
 

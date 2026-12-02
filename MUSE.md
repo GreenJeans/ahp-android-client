@@ -9,7 +9,8 @@ Agent Host Protocol (AHP). Package `com.greenjeans.ahpclient`.
   Pro via IAP `ahp_pro_unlock`) and `github` (Pro included free).
 - `core-ahp` — Kotlin Multiplatform core: protocol client, state
   stores, capability policy. Shared by Android + iOS.
-- `ios-app` — iOS app.
+- `ios-app` — Gradle KMP module for the iOS app; built by the Xcode
+  project `iosApp/AhpClient.xcodeproj`.
 
 ## Build & test (JDK 21 + Android SDK; builds run on the Mac)
 
@@ -17,7 +18,8 @@ Agent Host Protocol (AHP). Package `com.greenjeans.ahpclient`.
 - Compile check: `./gradlew :app:compilePlayReleaseKotlin`
 - Play bundle: `./gradlew :app:bundlePlayRelease`
 - GitHub APK: `./gradlew :app:assembleGithubRelease`
-- iOS: simulator target via the `ios-app` Xcode project.
+- iOS: simulator target via `iosApp/AhpClient.xcodeproj` (it builds
+  the `:ios-app` Gradle module).
 
 ## Hard rules
 
@@ -35,6 +37,10 @@ Agent Host Protocol (AHP). Package `com.greenjeans.ahpclient`.
   `app/build.gradle.kts` + a `CHANGELOG.md` entry in the same PR.
   The `v*` tag must equal `versionName` or the release workflow
   fails. Signed Play AABs are built by the maintainer only.
+- **iOS versioning:** bump `iosApp/Configuration/Signing.xcconfig`
+  (`MARKETING_VERSION` + build number) with each release that ships
+  on iOS. It is independent of the Android version (iOS 0.2.0/build 4
+  vs Android 0.2.4/7 at time of writing).
 - **Store copy lives in `docs/`** (`play-store-listing.md`,
   `app-store-listing.md`) — change copy there first, then push to
   the consoles. Never claim "first/only" AHP client.

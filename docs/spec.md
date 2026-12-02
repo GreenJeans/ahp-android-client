@@ -158,7 +158,7 @@ Paths are relative to the new repo root. Hours use the calibrated buckets (0.5, 
 > Draft a short question to the Dev Tunnels / VS Code team: may a third-party Android app authenticate users to the Dev Tunnels service through GitHub App `Iv1.e7b89e013f801f03` (published in `@microsoft/dev-tunnels-contracts` as `prodGitHubAppClientId` "for client apps") to connect to VS Code agent hosts exposed by Remote Tunnel Access? State that the app is a personal, non-commercial client, read-only in Phase 1, and that the 2026-10-21 spike already connected this way. Then create the repo with a `README.md`.
 
 **Verification:**
-- [ ] Repo created (done locally, branch `main`, not pushed)
+- [x] Repo created (public, with releases)
 - [ ] Terms-of-use question sent. Not blocking for personal Phase 1 work; **blocking before any wider distribution**
 
 ### Phase 1 — Read-only monitor
@@ -351,8 +351,8 @@ Paths are relative to the new repo root. Hours use the calibrated buckets (0.5, 
 
 **Verification:**
 - [x] Coverage target met _(auth 100%, tunnel 99.3%, ahp 97.1%, state 97.4%; enforced by the build)_
-- [ ] Outbound method log shows only READ-tier methods _(the debug `AhpWire` log is built and tested; the on-device run is still to do)_
-- [ ] AC1.1–AC1.9 checked _(AC1.1, 1.2, 1.3, 1.5 ticked; 1.4, 1.6 to 1.9 need the on-device pass)_
+- [x] Outbound method log shows only READ-tier methods _(the debug `AhpWire` log is built and tested; the on-device run passed on the Pixel 10, see `docs/verification/phase1-readonly.md`)_
+- [x] AC1.1–AC1.9 checked _(all verified on the Pixel 10; see `docs/verification/phase1-readonly.md`)_
 
 #### Step 1.13: QA testing (2h) · PR (1h)
 
