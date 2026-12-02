@@ -133,7 +133,7 @@ class AhpConnectionRobustnessTest {
 
         val failure = assertFailsWith<AhpException.UnsupportedProtocolVersion> { connection(socket).initialize(clientInfo) }
 
-        assertEquals(listOf("1.0.0", "0.9.0"), failure.offered)
+        assertEquals(listOf("1.1.0", "1.0.0", "0.9.0"), failure.offered)
         assertEquals(emptyList(), failure.supported)
     }
 

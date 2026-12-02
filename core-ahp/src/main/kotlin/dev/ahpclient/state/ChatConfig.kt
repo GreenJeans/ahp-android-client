@@ -107,14 +107,18 @@ object ChatConfig {
         ConfigKind.APPROVALS -> approvalLevel(key, value)?.let(APPROVAL_LABELS::get) ?: value.take(MAX_DESCRIPTION)
     }
 
-    fun view(state: SessionState?, chatUri: String, chatMutable: Set<String>, own: Map<String, JsonElement>): ChatConfigView {
+    /**
+     * [versionAllowsWrite] is false on a connection whose negotiated protocol version has no `chat/configChanged` (below 1.1.0): the values
+     * are still shown as the host holds them, but no control is writable.
+     */
+    fun view(state: SessionState?, chatUri: String, chatMutable: Set<String>, own: Map<String, JsonElement>, versionAllowsWrite: Boolean = true): ChatConfigView {
         val config = state?.config ?: return ChatConfigView.NONE
         val properties = config.schema.properties
         // Only a chat the session lists, and that a person started (or forked), may set its own: a subagent's settings are its parent's,
         // and an origin this app does not know is treated the same way.
         val summary = state.chats.firstOrNull { it.resource == chatUri }
         val origin = summary?.origin
-        val mayWrite = summary != null && (origin == null || origin is ChatOrigin.User || origin is ChatOrigin.Fork || origin is ChatOrigin.SideChat)
+        val mayWrite = versionAllowsWrite && summary != null && (origin == null || origin is ChatOrigin.User || origin is ChatOrigin.Fork || origin is ChatOrigin.SideChat)
         // The chat's own values (of the properties it may set) over the session's, as the host layers them: an inner value wins, and the
         // session's report of the approval level in force does not apply once the chat chose its own approvals.
         val values = LinkedHashMap<String, JsonElement>()

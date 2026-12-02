@@ -196,6 +196,18 @@ class HostSession(
     /** True only while the live connection's tier lets this client create and remove sessions and chats. Not a setting: it follows the connection. */
     val canManage: StateFlow<Boolean> = _canManage.asStateFlow()
 
+    private val _canWriteChatConfig = MutableStateFlow(false)
+
+    /**
+     * True only while the live connection negotiated a protocol version that has `chat/configChanged` (1.1.0). The chat's mode and approvals
+     * are shown read-only otherwise. Says nothing about the tier: [canInteract] still applies.
+     */
+    val canWriteChatConfig: StateFlow<Boolean> = _canWriteChatConfig.asStateFlow()
+
+    /** The protocol version the last `initialize` negotiated: a `reconnect` resumes that session, and its reply names no version. */
+    @Volatile
+    private var negotiatedVersion: String? = null
+
     private val _completionTriggers = MutableStateFlow<List<String>>(emptyList())
 
     /**
@@ -274,6 +286,7 @@ class HostSession(
         current?.close()
         _canInteract.value = false
         _canManage.value = false
+        _canWriteChatConfig.value = false
         _connection.value = ConnState.Stopped
         // A stopped session is left for another host or a sign-out; nothing seen on this one should show on the next.
         platformSynchronized(chats) { recentChats.clear() }
@@ -299,6 +312,7 @@ class HostSession(
         epoch.incrementAndGet()
         _canInteract.value = false
         _canManage.value = false
+        _canWriteChatConfig.value = false
         current?.close()
     }
 
@@ -707,6 +721,7 @@ class HostSession(
                 lastError = null
                 _canInteract.value = ahp.canDispatch
                 _canManage.value = ahp.canManage
+                _canWriteChatConfig.value = ahp.canWriteChatConfig
                 _connection.value = ConnState.Online
                 restoreChats()
                 settleChannels()
@@ -724,6 +739,7 @@ class HostSession(
                 current = null
                 _canInteract.value = false
                 _canManage.value = false
+                _canWriteChatConfig.value = false
                 ahp?.let {
                     // The connection counts every action it queued, but until the collector runs none is applied: a connection that ended
                     // before then (an overload while attaching, say) must not move the resume point past actions nobody has seen.
@@ -786,7 +802,7 @@ class HostSession(
         platformSynchronized(chats) { chats.values.toList() }.forEach { it.invalidate() }
         if (resume) {
             try {
-                applyReconnect(ahp.reconnect(listOf(ROOT_CHANNEL) + open), open, ahp)
+                applyReconnect(ahp.reconnect(listOf(ROOT_CHANNEL) + open, negotiatedVersion), open, ahp)
             } catch (e: AhpException.Rpc) {
                 // The host does not know this client (for example it restarted): start over on the same socket.
                 initialize(ahp, open)
@@ -805,6 +821,7 @@ class HostSession(
 
     private suspend fun initialize(ahp: AhpConnection, open: List<String>) {
         val result = ahp.initialize(clientInfo, listOf(ROOT_CHANNEL) + open)
+        negotiatedVersion = result.protocolVersion
         _completionTriggers.value = result.completionTriggerCharacters.orEmpty().filter { it.isNotEmpty() }
         _automations.value = result.automations
         applySnapshots(result.snapshots, ahp)

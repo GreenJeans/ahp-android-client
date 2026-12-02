@@ -323,6 +323,7 @@ class HostSessionChatTest {
 
     // ---- windowed delivery (P9) ---------------------------------------------------------------------------------
 
+    // The windowed tests negotiate 1.1.0 deliberately: windowed delivery is offered only there (see ProtocolVersionGateTest).
     private val windowAccepted = """{"flowControl":{"clientReceive":{"windowBytes":4096,"maximumFrameBytes":1024},"hostReceive":{"windowBytes":1048576,"maximumFrameBytes":16777216}}}"""
 
     private fun channelFrame(uri: String, data: String, final: Boolean) = kotlinx.serialization.json.buildJsonObject {
@@ -340,7 +341,7 @@ class HostSessionChatTest {
 
     @Test
     fun `a chat whose host takes windowed delivery loads from its snapshot sent in pieces and follows later actions`() = runTest {
-        val rig = rig(HostScript(onChatSubscribe = { id, _ -> result(id, windowAccepted) })).start()
+        val rig = rig(HostScript(onChatSubscribe = { id, _ -> result(id, windowAccepted) }, protocolVersion = "1.1.0")).start()
         val store = rig.host.openChat(CHAT_A)
         runCurrent()
         assertNull(store.state.value, "the reply holds no snapshot: it follows")
@@ -362,7 +363,7 @@ class HostSessionChatTest {
 
     @Test
     fun `a windowed chat the host breaks the rules on shows as not loaded, and retry asks again`() = runTest {
-        val rig = rig(HostScript(onChatSubscribe = { id, _ -> result(id, windowAccepted) })).start()
+        val rig = rig(HostScript(onChatSubscribe = { id, _ -> result(id, windowAccepted) }, protocolVersion = "1.1.0")).start()
         val store = rig.host.openChat(CHAT_A)
         runCurrent()
 
@@ -386,7 +387,7 @@ class HostSessionChatTest {
 
     @Test
     fun `a chat is subscribed with the windowed offer, and a host that declines it loads the chat as before`() = runTest {
-        val rig = rig(HostScript()).start()
+        val rig = rig(HostScript(protocolVersion = "1.1.0")).start()
         val store = rig.host.openChat(CHAT_A)
         runCurrent()
 

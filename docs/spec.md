@@ -83,7 +83,7 @@ Two Gradle modules in a **new repository** (`ahp-android-client`):
 | `core-ahp` | Pure Kotlin/JVM library | GitHub device flow, Dev Tunnels REST, tunnel socket + gateway selection, AHP JSON-RPC connection, state stores, capability allowlist. No Android deps → unit-testable on the JVM and runnable as a CLI probe. |
 | `app` | Android application (Kotlin, Jetpack Compose, Material 3) | Screens, Keystore token vault, foreground monitoring service, notifications. |
 
-Stack: Kotlin 2.4, coroutines/`Flow`, OkHttp 5 (HTTP + WebSocket), `com.microsoft.agenthostprotocol:agent-host-protocol` 1.0.0 (wire types, reducers, `Ahp.json`; offers protocol `1.0.0` and `0.9.0`), Compose. Manual constructor DI via one `AppContainer` (no Hilt — two modules don't justify it). `minSdk 26`, `targetSdk` current.
+Stack: Kotlin 2.4, coroutines/`Flow`, OkHttp 5 (HTTP + WebSocket), `com.microsoft.agenthostprotocol:agent-host-protocol` vendored at 1.1.0 (wire types, reducers, `Ahp.json`; Hostline offers protocol `1.1.0`, `1.0.0` and `0.9.0`), Compose. Manual constructor DI via one `AppContainer` (no Hilt — two modules don't justify it). `minSdk 26`, `targetSdk` current.
 
 ### Connection flow (mirrors `tunnel-attach.mjs` web path)
 
@@ -92,7 +92,7 @@ Stack: Kotlin 2.4, coroutines/`Flow`, OkHttp 5 (HTTP + WebSocket), `com.microsof
 3. **Connect token** — `Tunnel.accessTokens.connect` (from the list call, or `getTunnel` with `tokenScopes=connect`). Memory-only; re-fetch on every (re)connect.
 4. **Socket** — `wss://` from `endpoints[].portUriFormat` with `{port}` = `31546`; header `X-Tunnel-Authorization: tunnel <connect token>`. No SSH relay, no Dev Tunnels Java SDK.
 5. **Select** — `protocolv6+`: path `/agent-host/select`; read one inventory JSON (`endpoints[]`, `delegatedInstanceId?`); send `{"instanceId": "<id>"}` (prefer `delegatedInstanceId`, else the `editor` endpoint); read ack `{ok, selected}` / `{ok:false, error}`. The same socket then carries AHP. `protocolv5`: path `/?tkn=<base64url(SHA-256(tunnelId)), no padding, prefix "a" if it starts with "-">`. Never send `{"newDedicated": true}` from the phone (it spawns a host process).
-6. **AHP** — JSON-RPC 2.0 text frames: `initialize` (offer `SUPPORTED_PROTOCOL_VERSIONS`, `initialSubscriptions: ["ahp-root://"]`), then `listSessions`, `subscribe`, `ping`, `reconnect`.
+6. **AHP** — JSON-RPC 2.0 text frames: `initialize` (offer `ProtocolVersions.OFFERED` = `["1.1.0", "1.0.0", "0.9.0"]`, `initialSubscriptions: ["ahp-root://"]`), then `listSessions`, `subscribe`, `ping`, `reconnect`. The upstream v1.1.0 library's `SUPPORTED_PROTOCOL_VERSIONS` omits `1.1.0`, so Hostline offers its own list. The version the host selects in `initialize` holds for the rest of the connection (upstream `versioning.md`), and a `reconnect` resumes at it. The 1.1.0 features Hostline sends are gated on it (upstream v1.1.0 registry): `chat/configChanged` is refused before sending below 1.1.0 (the chat's mode and approvals then show read-only), and `subscribe` offers windowed delivery (`flowControl`, then `channel/credit`) only at 1.1.0. `root/configChanged` is 0.1.0 and not gated. Decoding is unchanged: 1.1.0 actions a lenient host sends at 1.0.0 are still read.
 
 ### State model
 

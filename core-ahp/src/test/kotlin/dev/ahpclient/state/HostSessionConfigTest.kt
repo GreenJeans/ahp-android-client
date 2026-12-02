@@ -49,7 +49,8 @@ class HostSessionConfigTest {
     }
 
     private fun HostScript(chatConfig: String? = null, onDispatch: (kotlinx.serialization.json.JsonObject) -> String? = { null }) =
-        dev.ahpclient.state.HostScript(sessionChats = chats, sessionConfig = sessionConfig, chatConfig = chatConfig, onDispatch = onDispatch)
+        // Negotiated at 1.1.0 deliberately: `chat/configChanged` is a 1.1.0 action and is never sent below it (see ProtocolVersionGateTest).
+        dev.ahpclient.state.HostScript(sessionChats = chats, sessionConfig = sessionConfig, chatConfig = chatConfig, onDispatch = onDispatch, protocolVersion = "1.1.0")
 
     private fun ChatStore.own() = ownConfig.value.mapValues { (it.value as JsonPrimitive).content }
 

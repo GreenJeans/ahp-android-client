@@ -42,6 +42,9 @@ import dev.ahpclient.state.automationRunJson
 import dev.ahpclient.state.ConfigOffer
 import dev.ahpclient.state.ConfigPick
 import dev.ahpclient.state.SNAPSHOT_SEQ
+import dev.ahpclient.state.AUTO_APPROVE_PROPERTY
+import dev.ahpclient.state.MODE_PROPERTY
+import dev.ahpclient.state.properties
 import dev.ahpclient.state.echoOf
 import dev.ahpclient.state.ConnState
 import dev.ahpclient.state.HostConnector
@@ -2448,6 +2451,42 @@ class AppControllerTest {
 
             assertEquals(InteractResult.Sent(DispatchOutcome.Accepted), interactor.send("hello"))
             assertEquals(1, dispatches().size)
+        }
+    }
+
+    @Test
+    fun `a chat's settings are offered for change only on a connection that negotiated 1_1_0`() = runTest {
+        // `chat/configChanged` is a 1.1.0 action: at 1.0.0 the controller's view shows the settings read-only and nothing is sent.
+        val sessionConfig = """{"schema":{"type":"object","properties":{${properties("autoApprove" to AUTO_APPROVE_PROPERTY, "mode" to MODE_PROPERTY)}}},
+            "values":{"autoApprove":"default","mode":"interactive"}}"""
+        for ((version, writable) in listOf(null to false, "1.1.0" to true)) {
+            var clientId = ""
+            val script = {
+                HostScript(
+                    sessionChats = "[${chatSummaryJson(CHAT_A)}]",
+                    sessionConfig = sessionConfig,
+                    onDispatch = { echoOf(it, SNAPSHOT_SEQ + 1, clientId = clientId) },
+                    protocolVersion = version,
+                )
+            }
+            withRig(script = script, interaction = InteractionConsent(FakeInteractionSettings(saved = true))) {
+                val connected = connectToFirstHost()
+                clientId = "client-${connected.host.id}"
+                val interactor = openChatInteractor(this)
+                runCurrent()
+
+                val label = "negotiated ${version ?: "1.0.0"}"
+                assertEquals("interactive", interactor.configView().mode!!.current, label)
+                assertEquals(writable, interactor.configView().mode!!.writable, label)
+                val outcome = interactor.setConfig("mode", "plan")
+                if (writable) {
+                    assertEquals(InteractResult.Sent(DispatchOutcome.Accepted), outcome, label)
+                    assertEquals(1, dispatches().size, label)
+                } else {
+                    assertEquals(InteractResult.InvalidConfig, outcome, label)
+                    assertTrue(dispatches().isEmpty(), label)
+                }
+            }
         }
     }
 

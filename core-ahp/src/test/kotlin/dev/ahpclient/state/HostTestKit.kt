@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -130,6 +131,8 @@ internal class HostScript(
     val rootConfig: String? = null,
     /** Replaces the reply to a `subscribe` on `ahp-root://`; returning null is a host that never answers. No function is a fresh root snapshot carrying [rootConfig]. */
     val onRootSubscribe: ((id: Long?) -> String?)? = null,
+    /** The protocol version `initialize` reports the host chose; null keeps the live fixture's (1.0.0, which gates the 1.1.0 features off). */
+    val protocolVersion: String? = null,
 ) {
     fun reply(method: String, id: Long?, params: JsonObject): String? = when (method) {
         "initialize" -> initializeReply(id, params)
@@ -159,7 +162,8 @@ internal class HostScript(
             .map { it.jsonPrimitive.content }
             .filter { it.startsWith("ahp-terminal:/") || it.startsWith("agenthost-terminal://") }
             .map { Json.parseToJsonElement(terminalSnapshotJson(it, INITIAL_SEQ, terminalState)) }
-        val merged = JsonObject(base + ("snapshots" to JsonArray(snapshots + sessionSnapshots + terminalSnapshots)))
+        val versioned = protocolVersion?.let { JsonObject(base + ("protocolVersion" to JsonPrimitive(it))) } ?: base
+        val merged = JsonObject(versioned + ("snapshots" to JsonArray(snapshots + sessionSnapshots + terminalSnapshots)))
         val withAutomations = automations?.let { JsonObject(merged + ("automations" to Json.parseToJsonElement(it))) } ?: merged
         return result(id, withAutomations.toString())
     }

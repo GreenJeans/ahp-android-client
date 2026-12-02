@@ -1217,7 +1217,8 @@ class AppController(
         agents = { CustomAgents.of((_state.value as? AppState.Connected)?.open?.store?.state?.value) },
         config = {
             val open = (_state.value as? AppState.Connected)?.open
-            ChatConfig.view(open?.store?.state?.value, uri, open?.store?.chatMutableKeys?.value.orEmpty(), store.ownConfig.value)
+            // `chat/configChanged` is protocol 1.1.0: on a connection that negotiated less, the settings are shown but not offered for change.
+            ChatConfig.view(open?.store?.state?.value, uri, open?.store?.chatMutableKeys?.value.orEmpty(), store.ownConfig.value, session.canWriteChatConfig.value)
         },
         sessionModel = { sessionModelFor(session) },
         // The host's @ and / suggestions are a Pro feature (U8): without Pro no trigger is offered, so the host is never asked.

@@ -6,8 +6,19 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
 /** Thrown before any bytes leave the device when a call is outside the active tier. */
-class CapabilityDeniedException(val method: String, val actionType: String?) :
-    Exception("Capability denied: '$method'${actionType?.let { " (action '$it')" }.orEmpty()} is not allowed by this client's tier")
+open class CapabilityDeniedException(val method: String, val actionType: String?, message: String? = null) :
+    Exception(message ?: "Capability denied: '$method'${actionType?.let { " (action '$it')" }.orEmpty()} is not allowed by this client's tier")
+
+/**
+ * Thrown before any bytes leave the device when an action is allowed by the tier but newer than the protocol version the connection
+ * negotiated (see [ProtocolVersions]). A [CapabilityDeniedException], so every caller that treats a refusal as "not allowed" does here too.
+ */
+class ProtocolVersionDeniedException(actionType: String?, val negotiated: String?) :
+    CapabilityDeniedException(
+        CapabilityPolicy.DISPATCH_ACTION,
+        actionType,
+        "Action '$actionType' is not part of the protocol version this connection negotiated (${negotiated ?: "unknown"})",
+    )
 
 /**
  * The single gate every outbound AHP frame passes through. [READ] is the default and allows exactly the calls that
@@ -20,7 +31,8 @@ class CapabilityDeniedException(val method: String, val actionType: String?) :
  *   and `resourceRead`. No `dispatchAction` at all.
  * - [INTERACT]: READ plus the `completions` query and `dispatchAction` for the chat actions a person acts with (turns,
  *   pending messages, input answers, tool confirmations, cancel/resume/truncate, `chat/configChanged` held to one
- *   writable property by [checkContent], and annotation entries).
+ *   writable property by [checkContent], and annotation entries). `chat/configChanged` is also a protocol 1.1.0 action: the connection
+ *   refuses it, after these checks, when the negotiated version is older ([ProtocolVersions], [ProtocolVersionDeniedException]).
  * - [MANAGE]: INTERACT plus the commands in [MANAGE_COMMANDS], the queries in [MANAGE_QUERIES] and the actions in
  *   [MANAGE_ACTIONS]: read/archive/title flags, MCP server start/stop/background, `session/customizationToggled`,
  *   `session/workingDirectorySet` and `session/workingDirectoryRemoved`, `changeset/filesReviewChanged`, the two
