@@ -612,7 +612,7 @@ class SessionScreensTest {
         rule.onNodeWithTag("monitor_toggle").assertIsDisplayed()
         // The screen scrolls; on a small phone the permissions are below the first screenful.
         rule.onNodeWithTag("interaction_toggle").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithTag("management_toggle").assertDoesNotExist()
+        rule.onNodeWithTag("management_toggle").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("text_size_slider").assertDoesNotExist()
         rule.onNodeWithTag("back").assertContentDescriptionEquals("Back").assertTouchTargetAtLeast(48.dp).performClick()
 

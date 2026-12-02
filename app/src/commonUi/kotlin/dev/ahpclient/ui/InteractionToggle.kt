@@ -23,9 +23,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 /**
- * The switch that lets this app act for the user and look after sessions: send messages, answer questions, approve tools,
- * stop the agent, and start, archive or remove sessions. Off until turned on, and turning it on is a decision made in a
- * dialog that says what it allows; turning it off needs no question.
+ * The switch that lets this app act for the user: send messages, answer questions, approve tools and stop the agent. Off
+ * until turned on, and turning it on is a decision made in a dialog that says what it allows; turning it off needs no
+ * question. Looking after sessions (starting, archiving, removing, host automations) is the separate [ManagementToggle].
  */
 @Composable
 fun InteractionToggle(
@@ -59,7 +59,7 @@ fun InteractionToggle(
             when {
                 !supported -> "Needs Android 11+ for device-lock checks. Watch only."
                 !proUnlocked -> "Requires Pro. Watch only."
-                allowed -> "On: send, answer, approve and stop, or start and archive sessions."
+                allowed -> "On: send, answer, approve and stop, as you."
                 else -> "Off: watch only."
             },
             style = MaterialTheme.typography.bodyMedium,
@@ -73,8 +73,9 @@ fun InteractionToggle(
             title = { Text("Act for you?") },
             text = {
                 Text(
-                    "Lets this app send messages, answer questions, approve or deny tools, stop agents, and start, archive or remove sessions. " +
-                        "Approvals and removing sessions ask for your fingerprint, face or screen lock first. " +
+                    "Lets this app send messages, answer questions, approve or deny tools and stop agents, as you. " +
+                        "Approvals ask for your fingerprint, face or screen lock first. " +
+                        "Starting, archiving or removing sessions is a separate switch, \"Look after sessions\". " +
                         "Signing out turns it off.",
                     modifier = Modifier.testTag("interaction_dialog_text"),
                 )

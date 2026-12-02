@@ -577,28 +577,68 @@ class ManageUiTest {
         rule.onNodeWithTag("new_session").assertDoesNotExist()
     }
 
-    @Test
-    fun theCombinedPermissionsSwitchOnSettingsTurnsOnBothActingAndManagement() {
-        var interaction by mutableStateOf(false)
-        var management by mutableStateOf(false)
+    private fun showPermissions(interaction: MutableList<Boolean>, management: MutableList<Boolean>, initialInteraction: Boolean = false, initialManagement: Boolean = false) {
+        var acting by mutableStateOf(initialInteraction)
+        var managing by mutableStateOf(initialManagement)
         rule.setContent {
             AhpTheme {
                 SettingsScreen(
                     {},
-                    interactionAllowed = interaction,
-                    onInteractionChange = { interaction = it },
-                    managementAllowed = management,
-                    onManagementChange = { management = it },
+                    interactionAllowed = acting,
+                    // As the controller does: turning acting off takes looking after sessions with it.
+                    onInteractionChange = { interaction += it; acting = it; if (!it) managing = false },
+                    managementAllowed = managing,
+                    onManagementChange = { management += it; managing = it },
                 )
             }
         }
+    }
 
-        rule.onNodeWithTag("management_toggle").assertDoesNotExist()
+    @Test
+    fun settingsHasASeparateLookAfterSessionsSwitchThatNeedsActingForMeFirst() {
+        val interaction = mutableListOf<Boolean>()
+        val management = mutableListOf<Boolean>()
+        showPermissions(interaction, management)
+
+        rule.onNodeWithTag("management_toggle").performScrollTo().assertIsOff().assertIsNotEnabled()
+        rule.onNodeWithTag("management_hint").assertTextContains("Act for me", substring = true)
+        rule.onNodeWithTag("management_toggle").assertTextContains("Look after sessions", substring = true)
+    }
+
+    @Test
+    fun turningOnActForMeLeavesLookAfterSessionsOff() {
+        val interaction = mutableListOf<Boolean>()
+        val management = mutableListOf<Boolean>()
+        showPermissions(interaction, management)
+
         rule.onNodeWithTag("interaction_toggle").performScrollTo().performClick()
         rule.onNodeWithTag("interaction_confirm").performClick()
 
-        assertTrue(interaction)
-        assertTrue(management)
+        assertEquals(listOf(true), interaction)
+        assertEquals(emptyList<Boolean>(), management)
+        rule.onNodeWithTag("interaction_toggle").assertIsOn()
+        rule.onNodeWithTag("management_toggle").performScrollTo().assertIsOff().assertIsEnabled()
+    }
+
+    @Test
+    fun lookAfterSessionsHasItsOwnDialogAndDoesNotTouchActForMe() {
+        val interaction = mutableListOf<Boolean>()
+        val management = mutableListOf<Boolean>()
+        showPermissions(interaction, management, initialInteraction = true)
+
+        rule.onNodeWithTag("management_toggle").performScrollTo().performClick()
+        rule.onNodeWithTag("management_dialog_text").assertIsDisplayed()
+        rule.onNodeWithTag("interaction_dialog_text").assertDoesNotExist()
+        assertEquals(emptyList<Boolean>(), management)
+        rule.onNodeWithTag("management_confirm").performClick()
+
+        assertEquals(listOf(true), management)
+        rule.onNodeWithTag("management_toggle").assertIsOn()
+
+        rule.onNodeWithTag("management_toggle").performClick()
+        assertEquals(listOf(true, false), management)
+        assertEquals(emptyList<Boolean>(), interaction)
+        rule.onNodeWithTag("interaction_toggle").assertIsOn()
     }
 
     @androidx.compose.runtime.Composable

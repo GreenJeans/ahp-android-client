@@ -235,12 +235,6 @@ private fun Shell(
         rawManageTargets.sortedByDescending { it.hostId == focusedId }
     }
 
-    LaunchedEffect(proUnlocked, interactionAllowed, managementAllowed) {
-        if (proUnlocked && interactionAllowed && !managementAllowed) {
-            controller.setManagement(true)
-        }
-    }
-
     val connection = connected?.let { it.session.connection.collectAsStateWithLifecycle().value }
     val canManage = connected?.let { it.session.canManage.collectAsStateWithLifecycle().value } == true
     val canInteract = connected?.let { it.session.canInteract.collectAsStateWithLifecycle().value } == true
@@ -397,14 +391,13 @@ private fun Shell(
                     interactionAllowed = interactionAllowed,
                     interactionSupported = controller.interactionSupported,
                     onInteractionChange = { on ->
-                        scope.launch {
-                            val saved = controller.setInteraction(on) && (!on || controller.setManagement(true))
-                            if (!saved) platformUi.showToast("Could not save the setting")
-                        }
+                        scope.launch { if (!controller.setInteraction(on)) platformUi.showToast("Could not save the setting") }
                     },
                     managementAllowed = managementAllowed,
                     appliesTo = controller.consentScope,
-                    onManagementChange = {},
+                    onManagementChange = { on ->
+                        scope.launch { if (!controller.setManagement(on)) platformUi.showToast("Could not save the setting") }
+                    },
                     textScale = textScale,
                     onTextScale = ui::setTextScale,
                     theme = theme,
