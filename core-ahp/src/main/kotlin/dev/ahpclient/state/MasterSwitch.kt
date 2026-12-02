@@ -166,7 +166,7 @@ object MasterSwitchMessages {
         MasterSwitchBlock.CONNECTION_UNAVAILABLE -> "Not connected to this host right now."
         MasterSwitchBlock.UNSUPPORTED_TYPE -> "This host's setting is not an on/off switch this app can change."
         MasterSwitchBlock.HOST_READ_ONLY -> "The host does not let this be changed from here."
-        MasterSwitchBlock.NEEDS_MANAGE -> "Turn on \"Act for me\" to change this."
+        MasterSwitchBlock.NEEDS_MANAGE -> "Turn on \"Look after sessions\" to change this."
         MasterSwitchBlock.PENDING -> "Waiting for the host…"
     }
 

@@ -155,7 +155,7 @@ fun ManagementToggle(allowed: Boolean, available: Boolean, onChange: (Boolean) -
         Text(
             when {
                 !available -> "Turn on \"Act for me\" first."
-                allowed -> "On: mark read, archive, start and remove. Starting and removing ask for your fingerprint, face or lock."
+                allowed -> "On: mark read, archive, rename, start and remove, and host automations. Starting and removing ask for your fingerprint, face or lock."
                 else -> "Off: no starting, archiving or removing."
             },
             style = MaterialTheme.typography.bodyMedium,
@@ -169,8 +169,9 @@ fun ManagementToggle(allowed: Boolean, available: Boolean, onChange: (Boolean) -
             title = { Text("Look after sessions?") },
             text = {
                 Text(
-                    "This app can mark sessions read or unread, archive and restore them, start chats and sessions " +
+                    "This app can mark sessions read or unread, archive, restore and rename them, start chats and sessions " +
                         "(which run an agent on your computer, in a folder you pick) and remove them, which cannot be undone. " +
+                        "It can also start and stop MCP servers, turn customizations on or off, discard changes, and switch the host's automations on or off. " +
                         "Starting and removing ask for your fingerprint, face or screen lock first. Turning off \"Act for me\", or signing out, turns this off too.",
                     modifier = Modifier.testTag("management_dialog_text"),
                 )

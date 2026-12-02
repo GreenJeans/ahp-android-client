@@ -1,9 +1,11 @@
 package dev.ahpclient.app
 
+import dev.ahpclient.ahp.CapabilityDeniedException
 import dev.ahpclient.ahp.CapabilityPolicy
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -293,5 +295,76 @@ class InteractionConsentTest {
 
         assertTrue(consent.supported)
         assertSame(CapabilityPolicy.INTERACT, consent.policy())
+    }
+
+    // ---- the two consents are set independently (Settings has a switch for each) ---------------------------------------------
+
+    @Test
+    fun `act for me on and look after sessions off is the interact tier, which refuses every manage-tier write`() = runTest {
+        val (consent, _, _) = both(interact = true, manage = false)
+        consent.load()
+
+        assertTrue(consent.allowed.value)
+        assertFalse(consent.managementAllowed.value)
+        val policy = consent.policy()
+        assertSame(CapabilityPolicy.INTERACT, policy)
+        // Removing a session, and the host-wide automations master switch, are MANAGE-only.
+        assertFailsWith<CapabilityDeniedException> { policy.check("disposeSession") }
+        assertFailsWith<CapabilityDeniedException> { policy.check("createSession") }
+        assertFailsWith<CapabilityDeniedException> { policy.check("dispatchAction", CapabilityPolicy.ROOT_CONFIG_CHANGED) }
+        assertFailsWith<CapabilityDeniedException> { policy.check("dispatchAction", "session/isArchivedChanged") }
+    }
+
+    @Test
+    fun `both consents on is the manage tier, which allows the manage-tier writes`() = runTest {
+        val (consent, _, _) = both(interact = true, manage = true)
+        consent.load()
+
+        val policy = consent.policy()
+        assertSame(CapabilityPolicy.MANAGE, policy)
+        policy.check("disposeSession")
+        policy.check("createSession")
+        policy.check("dispatchAction", CapabilityPolicy.ROOT_CONFIG_CHANGED)
+        policy.check("dispatchAction", "session/isArchivedChanged")
+    }
+
+    @Test
+    fun `turning act for me on does not turn look after sessions on`() = runTest {
+        val (consent, _, manageSaved) = both()
+        consent.load()
+
+        assertTrue(consent.set(true))
+
+        assertTrue(consent.allowed.value)
+        assertFalse(consent.managementAllowed.value)
+        assertEquals(emptyList(), manageSaved.writes, "the second consent is not written by the first")
+        assertSame(CapabilityPolicy.INTERACT, consent.policy())
+    }
+
+    @Test
+    fun `turning look after sessions on or off does not touch act for me`() = runTest {
+        val (consent, interactSaved, _) = both(interact = true)
+        consent.load()
+
+        assertTrue(consent.setManagement(true))
+        assertTrue(consent.allowed.value)
+        assertTrue(consent.setManagement(false))
+
+        assertTrue(consent.allowed.value, "acting for the user stays on")
+        assertTrue(interactSaved.saved)
+        assertEquals(emptyList(), interactSaved.writes)
+        assertSame(CapabilityPolicy.INTERACT, consent.policy())
+    }
+
+    @Test
+    fun `a user who had the single combined switch on still has both consents after the switches are split`() = runTest {
+        // The single switch wrote both saved choices on; nothing about how they are stored changed.
+        val (consent, _, _) = both(interact = true, manage = true)
+
+        consent.load()
+
+        assertTrue(consent.allowed.value)
+        assertTrue(consent.managementAllowed.value)
+        assertSame(CapabilityPolicy.MANAGE, consent.policy())
     }
 }

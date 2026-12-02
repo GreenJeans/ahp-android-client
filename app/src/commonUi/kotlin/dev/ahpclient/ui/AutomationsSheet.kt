@@ -150,7 +150,7 @@ fun AutomationsSheet(
         Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Text("Automations", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp).semantics { heading() })
             Text(
-                if (canManage) "On the host. Turning one off stops its schedule; it can still be run by hand there." else "On the host. Turn on \"Act for me\" to switch them on or off.",
+                if (canManage) "On the host. Turning one off stops its schedule; it can still be run by hand there." else "On the host. Turn on \"Look after sessions\" to switch them on or off.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),

@@ -8,6 +8,7 @@
 - **Automations master switch** (#83).
 - **Quick replies: prompt-injection guard** (#85): agent text is delimited in the quick-reply prompt and a data-not-instructions guard is always appended.
 - **Policy reconcile** (#87, #88): the capability policy and its docs in `docs/spec.md` were reconciled (e.g. `root/configChanged` is MANAGE-admitted).
+- Restored the separate "Look after sessions" consent: "Act for me" (INTERACT) and "Look after sessions" (MANAGE) are independent switches again, as documented. Users who had the combined switch on keep both consents; no re-grant needed.
 
 ## v0.2.4 (`versionCode 7`) — 2026-11-27
 

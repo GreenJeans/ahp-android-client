@@ -126,6 +126,10 @@ class MasterSwitchTest {
         val shown = assertIs<MasterSwitchView.Shown>(view(canManage = false))
         assertFalse(shown.writable)
         assertEquals(MasterSwitchBlock.NEEDS_MANAGE, shown.block)
+        // The manage tier is the separate "Look after sessions" consent, not "Act for me": the reason names the switch that unlocks it.
+        val reason = MasterSwitchMessages.reason(shown.block)!!
+        assertTrue(reason.contains("Look after sessions"), reason)
+        assertFalse(reason.contains("Act for me"), reason)
     }
 
     @Test

@@ -170,16 +170,25 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).testTag("permissions_scope"),
             )
-            TileCard(shape = connectedShape(0, 1)) {
+            // Two separate consents, each off by default with its own dialog: acting for the user (INTERACT), and looking after
+            // sessions (MANAGE), which needs the first and is disabled, with the reason, while that is off.
+            TileCard(shape = connectedShape(0, 2)) {
                 TilePadding {
                     InteractionToggle(
                         allowed = interactionAllowed,
-                        onChange = { on ->
-                            onInteractionChange(on)
-                            onManagementChange(on)
-                        },
+                        onChange = onInteractionChange,
                         supported = interactionSupported,
                         proUnlocked = proUnlocked,
+                    )
+                }
+            }
+            Spacer(Modifier.height(Design.Gap))
+            TileCard(shape = connectedShape(1, 2)) {
+                TilePadding {
+                    ManagementToggle(
+                        allowed = managementAllowed,
+                        available = interactionAllowed && interactionSupported && proUnlocked,
+                        onChange = onManagementChange,
                     )
                 }
             }
