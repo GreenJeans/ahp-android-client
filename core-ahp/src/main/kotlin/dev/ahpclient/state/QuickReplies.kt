@@ -490,7 +490,8 @@ object QuickReplies {
      *   which is how a local Ollama or LM Studio is reached.
      *
      * `http://` to a name other than `localhost` is refused, as it is for direct hosts: a name cannot be known to be private without a
-     * lookup. This is checked on the exact URL just before each request, so an endpoint saved before the rule existed is never sent anything.
+     * lookup. This is checked on the exact URL just before each request, so an endpoint saved before the rule existed is never sent anything,
+     * and the request follows no redirect ([dev.ahpclient.http.quickReplyHttpTransport]), so no other address is sent anything either.
      */
     fun endpointRefusal(url: String): String? {
         val uri = parseUri(url.trim()) ?: return "That endpoint is not a valid address."
@@ -503,6 +504,14 @@ object QuickReplies {
             else -> "The endpoint must start with https:// (or http:// for this phone or a private network address)."
         }
     }
+
+    /**
+     * The error for a 3xx from an AI endpoint. Quick-reply requests never follow a redirect ([dev.ahpclient.http.quickReplyHttpTransport]),
+     * because the key and the prompt would go to an address that [endpointRefusal] never checked.
+     */
+    fun describeRedirect(httpCode: Int): String =
+        "The endpoint answered with a redirect (HTTP $httpCode). Quick replies do not follow redirects, so your API key only goes to " +
+            "the address you entered. Enter the endpoint's final address instead."
 
     /**
      * Resolves an OpenAI-compatible endpoint URL (e.g. `/chat/completions` or `/models`) from a user-provided [baseUrl],

@@ -15,7 +15,7 @@
         accepts ws:// only for this phone and private networks, DirectHostConnector checks it again on every connection. The
         quick-reply AI endpoint follows the same rule (QuickReplies.endpointRefusal, reusing HostAddress.isPrivate): http:// only to
         this phone or a private address, https:// otherwise, checked when it is saved and again before every request that carries the
-        API key. Every other URL the app opens is https (the shared HTTP client does not follow a redirect from https to http).
+        API key, and those requests follow no redirect (QuickReplyHttp), so the key never reaches an address that was not checked. Every other URL the app opens is https (the shared HTTP client does not follow a redirect from https to http).
     -->
     <application
         android:name=".AhpApp"

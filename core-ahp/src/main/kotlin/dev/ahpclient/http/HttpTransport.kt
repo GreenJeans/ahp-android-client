@@ -15,3 +15,9 @@ interface HttpTransport {
 }
 
 expect fun defaultHttpTransport(): HttpTransport
+
+/**
+ * The transport for quick-reply AI requests: like [defaultHttpTransport] but it never follows a redirect, so the API key only ever goes
+ * to the endpoint that [dev.ahpclient.state.QuickReplies.endpointRefusal] checked. A 3xx is returned as the response.
+ */
+expect fun quickReplyHttpTransport(): HttpTransport
