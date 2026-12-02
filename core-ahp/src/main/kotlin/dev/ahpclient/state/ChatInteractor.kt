@@ -219,9 +219,6 @@ class ChatInteractor(
     /** The model in use in this chat now: from the running or latest turn, the chat's draft, or the session's model (E6). */
     fun modelInUse(): ModelChoice? = ModelOptions.inUse(chat(), models(), sessionModel())
 
-    /** The custom agents a message in this chat may be sent with, as the host offers them now. */
-    fun agentChoices(): List<AgentChoice> = agents()
-
     /** This chat's mode and approvals now. */
     fun configView(): ChatConfigView = config()
 

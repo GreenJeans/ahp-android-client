@@ -220,8 +220,8 @@ private fun AboutSection() {
     }
 }
 
-/** Where beta feedback goes: the same address App Store Connect lists for TestFlight feedback. */
-private const val FEEDBACK_MAILTO = "mailto:tyler.morita@gmail.com?subject=Hostline%20feedback"
+/** Where beta feedback goes: the support address (forwards to the maintainer). */
+private const val FEEDBACK_MAILTO = "mailto:support@capngreenjeans.com?subject=Hostline%20feedback"
 
 /**
  * One tap from Settings to a feedback email, so closed-testing and TestFlight testers can report problems

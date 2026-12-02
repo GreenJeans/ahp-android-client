@@ -204,31 +204,6 @@ fun TileIcon(icon: ImageVector, modifier: Modifier = Modifier) {
     }
 }
 
-/** A card laid out as [leading] icon, a title with an optional subtitle, and an optional [trailing] part. */
-@Composable
-fun TileRow(
-    title: String,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    /** When given, the bar starts with a menu button (which opens the drawer) instead of a back arrow. */
-    onMenu: (() -> Unit)? = null,
-    leading: ImageVector? = null,
-    trailing: @Composable (() -> Unit)? = null,
-) {
-    Row(
-        modifier = modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (leading != null) TileIcon(leading)
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        trailing?.invoke()
-    }
-}
-
 /** What a screen says when it has nothing to list: an icon, a line, and what to do about it. */
 @Composable
 fun EmptyState(icon: ImageVector, title: String, modifier: Modifier = Modifier, body: String? = null) {

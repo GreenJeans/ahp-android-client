@@ -99,11 +99,6 @@ actual fun systemDefaultZone(): ZoneId {
     return IosZoneId(tz.name, tz)
 }
 
-fun zoneIdOf(name: String): ZoneId {
-    val tz = NSTimeZone.timeZoneWithName(name) ?: NSTimeZone.defaultTimeZone
-    return IosZoneId(name, tz)
-}
-
 actual fun defaultLocale(): Locale = Locale(NSLocale.currentLocale)
 
 actual fun startOfDayDaysBetween(then: Instant, now: Instant, zone: ZoneId): Long =

@@ -131,10 +131,6 @@ class UiSettings(private val prefs: KeyValueStore) {
         prefs.putBoolean(FILTER_CONDENSED, filter.condensed)
     }
 
-    fun resetSessionFilter() {
-        setSessionFilter(SessionFilter.DEFAULT)
-    }
-
     private companion object {
         const val TEXT_SCALE = "text_scale"
         const val THEME = "theme"

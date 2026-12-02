@@ -289,6 +289,7 @@ class AhpConnection(
             ResourceReadResult.serializer(),
         )
 
+    /** Kept for relays that drop WebSocket-level pings: an application-level ping over the root channel. */
     suspend fun ping() {
         requestRaw("ping", buildJsonObject { put("channel", ROOT_CHANNEL) })
     }
