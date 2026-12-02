@@ -101,6 +101,7 @@ class CloudQuickReplyController(
         endpointUrl: String,
     ): Boolean {
         val settings = ui ?: return false
+        if (QuickReplies.endpointRefusal(endpointUrl.trim().ifEmpty { providerKind.defaultBaseUrl }) != null) return false
         val vault = apiKeyVault
         val trimmedKey = newApiKey?.trim().orEmpty()
         val hasKeyNow = if (vault != null) {
@@ -173,6 +174,7 @@ class CloudQuickReplyController(
                     "$effectiveBase/v1/models" to h
                 }
             }
+            QuickReplies.endpointRefusal(url)?.let { return Result.failure(IllegalStateException(it)) }
             val response = transport.get(url, headers)
             if (response.code !in 200..299) {
                 return Result.failure(IllegalStateException(QuickReplies.extractApiErrorMessage(response.code, response.body)))
@@ -261,6 +263,7 @@ class CloudQuickReplyController(
                     )
                 }
             }
+            QuickReplies.endpointRefusal(url)?.let { return failWith(it) }
             val response = transport.postJson(url, headers, bodyJson)
             if (response.code !in 200..299) {
                 return failWith(QuickReplies.extractApiErrorMessage(response.code, response.body))

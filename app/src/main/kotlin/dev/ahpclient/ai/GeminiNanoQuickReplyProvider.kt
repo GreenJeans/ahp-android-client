@@ -88,6 +88,7 @@ class GeminiNanoQuickReplyProvider(
         endpointUrl: String,
     ): Boolean = withContext(Dispatchers.IO) {
         val settings = ui ?: return@withContext false
+        if (QuickReplies.endpointRefusal(endpointUrl.trim().ifEmpty { providerKind.defaultBaseUrl }) != null) return@withContext false
         val vault = apiKeyVault
         val trimmedKey = newApiKey?.trim().orEmpty()
         val hasKeyNow = if (vault != null) {
@@ -174,6 +175,7 @@ class GeminiNanoQuickReplyProvider(
                 }
             }
 
+            QuickReplies.endpointRefusal(request.url.toString())?.let { return@withContext Result.failure(IllegalStateException(it)) }
             client.newCall(request).execute().use { response ->
                 val body = response.body.string()
                 if (!response.isSuccessful) {
@@ -331,6 +333,7 @@ class GeminiNanoQuickReplyProvider(
                 }
             }
 
+            QuickReplies.endpointRefusal(request.url.toString())?.let { return failWith(it) }
             client.newCall(request).execute().use { response ->
                 val body = response.body.string()
                 if (!response.isSuccessful) {
