@@ -110,6 +110,8 @@ class CapabilityPolicyPushTest {
             assertFailsWith<CapabilityDeniedException> { tier.checkParams(PushProtocol.REMOVE, json("""{"id":"$ownId"}""")) }
             assertFailsWith<CapabilityDeniedException> { tier.checkParams("resourceRead", json("""{"uri":"push://vapid"}""")) }
             assertFailsWith<CapabilityDeniedException> { tier.checkParams("subscribe", json("""{"channel":"x-ahpd-push://"}""")) }
+            // Leading whitespace does not get it past the check, as it does not for a push: read.
+            assertFailsWith<CapabilityDeniedException> { tier.checkParams("subscribe", json("""{"channel":"  x-ahpd-push://"}""")) }
             // What READ always read still reads.
             tier.checkParams("resourceRead", json("""{"uri":"file:///work/a.kt"}"""))
             tier.checkParams("subscribe", json("""{"channel":"ahp-session:/s1"}"""))

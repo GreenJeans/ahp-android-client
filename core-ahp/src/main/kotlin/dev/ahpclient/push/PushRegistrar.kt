@@ -121,9 +121,14 @@ class PushRegistrar(
             val binding = if (kept != null && kept.token == token && kept.vapidKey == vapid) {
                 kept
             } else {
-                PushBinding(relay.subscribe(grant.platform, token, vapid), token, vapid).also { keyring.setBinding(hostId, it) }
+                PushBinding(relay.subscribe(grant.platform, token, vapid), token, vapid)
             }
-            if (!listed || binding !== kept) link.put(grant.installId, record(grant, binding.endpoint, keys))
+            if (!listed || binding !== kept) {
+                link.put(grant.installId, record(grant, binding.endpoint, keys))
+                // Kept only once the host has it: a put that failed leaves the old binding, so the next try puts the new endpoint again
+                // rather than taking "listed, same binding" for registered while the host still holds the old one.
+                if (binding !== kept) keyring.setBinding(hostId, binding)
+            }
             PushStatus.Registered
         } catch (e: CancellationException) {
             throw e

@@ -39,6 +39,16 @@ class PushDeliveryTest {
     }
 
     @Test
+    fun `with no push keys on the phone at all, a message that does not open is dropped, however urgent`() {
+        assertNull(PushDelivery.decide(null, highPriority = true, urgency = "high", hasKeys = false))
+        assertNull(PushDelivery.decide(null, highPriority = true, urgency = null, hasKeys = false))
+        // With keys, the same message is the placeholder.
+        assertEquals(PushNotice.PLACEHOLDER_TITLE, PushDelivery.decide(null, highPriority = true, urgency = "high", hasKeys = true)?.title)
+        // A host whose key opened it but whose body was unreadable still had keys: placeholder.
+        assertNotNull(PushDelivery.decide(PushDelivery.Opened("h", null), highPriority = true, urgency = null, hasKeys = true))
+    }
+
+    @Test
     fun `a normal-priority message that cannot be read is dropped`() {
         assertNull(PushDelivery.decide(null, highPriority = false, urgency = "normal"))
         assertNull(PushDelivery.decide(null, highPriority = false, urgency = null))

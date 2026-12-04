@@ -236,6 +236,8 @@ class AppContainer(context: Context) {
             entitled = { pro.unlocked.value },
             scope = appScope,
             isDirect = { it.startsWith(DirectHost.ID_PREFIX) },
+            // The last host's Notifications off: the FCM token goes, so a registration a host kept while offline reaches nothing.
+            onLastOff = { pushTokens.deleteToken() },
         )
     }
 

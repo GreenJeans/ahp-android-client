@@ -80,7 +80,11 @@ internal class FakeRelay : PushRelay {
     val calls = mutableListOf<Triple<String, String, String>>()
     var fail: String? = null
 
+    /** When set, a subscribe waits for it: a registration held in flight. */
+    var gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
     override suspend fun subscribe(platform: String, token: String, hostVapidPublicKey: String): String {
+        gate?.await()
         fail?.let { throw PushRelayException(it) }
         calls += Triple(platform, token, hostVapidPublicKey)
         return "${PushProtocol.RELAY_ORIGIN}/e/endpoint-${calls.size}"
@@ -191,6 +195,25 @@ class PushRegistrarTest {
         assertEquals(listOf("fcm-token-1", "fcm-token-2", "fcm-token-2"), relay.calls.map { it.second })
         assertEquals(3, host.puts.size)
         assertEquals("${PushProtocol.RELAY_ORIGIN}/e/endpoint-3", host.puts.last()["record"]!!.jsonObject["endpoint"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a put that fails once after a new endpoint is put again next time, even while the host still lists this install`() = runTest {
+        val host = FakePushHost()
+        registrar.ensure("h1", link(host).first)
+        assertEquals(setOf(ownId), host.devices)
+        // The token rotates; the relay gives a new endpoint, but the put of it fails once (a transient host error).
+        token = "fcm-token-2"
+        host.putRefusal = -32603 to "Internal error"
+        assertIs<PushStatus.Failed>(registrar.ensure("h1", link(host).first))
+        // The failed attempt committed nothing: the kept binding is still the one the host has.
+        assertEquals("fcm-token-1", keyring.bindings["h1"]?.token)
+        host.putRefusal = null
+        val (again, socket) = link(host)
+        assertEquals(PushStatus.Registered, registrar.ensure("h1", again))
+        assertTrue(PushProtocol.PUT in socket.sentMethods, "the new endpoint must be put, not skipped as already registered")
+        assertEquals(host.puts.last()["record"]!!.jsonObject["endpoint"]!!.jsonPrimitive.content, keyring.bindings["h1"]?.endpoint)
+        assertEquals("fcm-token-2", keyring.bindings["h1"]?.token)
     }
 
     @Test

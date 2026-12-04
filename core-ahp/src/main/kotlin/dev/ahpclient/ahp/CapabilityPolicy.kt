@@ -91,7 +91,7 @@ class CapabilityPolicy private constructor(
             }
             SUBSCRIBE -> {
                 val channel = (params["channel"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return
-                if (!channel.lowercase().startsWith("x-ahpd-push:")) return
+                if (!channel.trimStart().lowercase().startsWith("x-ahpd-push:")) return
                 if (push == null || channel != PushProtocol.DEVICES_CHANNEL) throw CapabilityDeniedException(method, null, "Capability denied: '$method' to the push devices channel with Notifications off")
             }
         }

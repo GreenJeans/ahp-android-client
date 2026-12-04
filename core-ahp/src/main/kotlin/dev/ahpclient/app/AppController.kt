@@ -427,14 +427,14 @@ class AppController(
     suspend fun setProUnlocked(on: Boolean): Boolean {
         val wasUnlocked = pro.unlocked.value
         // Taken back while the connections that hold the grant are still up, before any of them is stopped below.
-        if (!on && wasUnlocked) pushHooks.proLapsed(_connectedHosts.value)
+        if (!on && wasUnlocked) pushHooks.proLapsed(liveHosts())
         val saved = pro.setUnlocked(on)
         if (pro.unlocked.value) {
             val consents = listOf(interaction) + platformSynchronized(directConsents) { directConsents.values.toList() }
             val before = consents.map { it.policy() }
             consents.forEach { it.restoreEntitlement() }
             if (consents.map { it.policy() } != before) allLiveSessions().forEach { it.restart() }
-            if (!wasUnlocked) pushHooks.proRestored(_connectedHosts.value)
+            if (!wasUnlocked) pushHooks.proRestored(liveHosts())
         } else {
             val hadWrite = interaction.allowed.value || platformSynchronized(directConsents) { directConsents.values.any { it.allowed.value } }
             interaction.revokeEntitlement()
@@ -444,7 +444,7 @@ class AppController(
             if (hadWrite) {
                 allLiveSessions().forEach { it.restart() }
             }
-            if (wasUnlocked) pushHooks.afterProLapsed(_connectedHosts.value)
+            if (wasUnlocked) pushHooks.afterProLapsed(liveHosts())
         }
         return saved
     }

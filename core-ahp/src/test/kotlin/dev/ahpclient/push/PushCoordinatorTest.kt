@@ -37,6 +37,7 @@ class PushCoordinatorTest {
     private val relay = FakeRelay()
     private val installs = InMemoryPushInstallStore()
     private var pro = true
+    private var lastOffCalls = 0
 
     private class Rig(val connector: ScriptedConnector, val session: HostSession, val coordinator: PushCoordinator) {
         fun pushFrames(): List<String> = connector.sockets.flatMap { socket ->
@@ -58,7 +59,7 @@ class PushCoordinatorTest {
         lateinit var coordinator: PushCoordinator
         val connector = ScriptedConnector(*scripts, policyFor = { CapabilityPolicy.READ.withPush(coordinator.grantFor(hostId)) })
         val session = HostSession(connector, backgroundScope, info, Backoff(), "client-1")
-        coordinator = PushCoordinator(installs, PushRegistrar(keyring, relay, { "fcm-token" }), "android", { pro }, backgroundScope, isDirect = { it.startsWith("direct:") })
+        coordinator = PushCoordinator(installs, PushRegistrar(keyring, relay, { "fcm-token" }), "android", { pro }, backgroundScope, isDirect = { it.startsWith("direct:") }, onLastOff = { lastOffCalls++ })
         coordinator.attach(MutableStateFlow(listOf(ConnectedHost(HostRef.Direct(DirectHost(hostId, "Desk", "ws://desk:9187")), session))))
         return Rig(connector, session, coordinator)
     }
@@ -180,6 +181,64 @@ class PushCoordinatorTest {
         assertEquals(listOf("kept-install-id"), host.removes)
         assertTrue(installs.load().isEmpty())
         assertTrue(keyring.keys.isEmpty())
+        rig.session.stop()
+    }
+
+    @Test
+    fun `the push token is deleted when the last host's Notifications go off, and not before or on Pro lapsing`() = runTest {
+        val rig = rig(script(), script(), script())
+        installs.save(hostId, "kept-install-id")
+        installs.save("direct:h2", "second-install")
+        installs.save("tunnel-1", "tunnel-install")
+        rig.coordinator.load()
+        rig.session.start()
+        rig.online(1)
+        withTimeout(60_000) { rig.coordinator.status.first { it[hostId] == PushStatus.Registered } }
+        val live = listOf(ConnectedHost(HostRef.Direct(DirectHost(hostId, "Desk", "ws://desk:9187")), rig.session))
+        rig.coordinator.proLapsed(live)
+        rig.coordinator.afterProLapsed(live)
+        assertEquals(0, lastOffCalls, "Pro lapsing keeps the consent, and so the token")
+        pro = true
+        rig.coordinator.setEnabled("direct:h2", false, null)
+        assertEquals(0, lastOffCalls, "another host still has Notifications on")
+        rig.coordinator.signedOut(emptyList())
+        assertEquals(0, lastOffCalls, "a direct host still has Notifications on")
+        rig.coordinator.hostRemoved(hostId, null)
+        assertEquals(1, lastOffCalls)
+        // Nothing left on: a further turn-off of a host that was not on does not delete again.
+        rig.coordinator.setEnabled(hostId, false, null)
+        rig.coordinator.signedOut(emptyList())
+        assertEquals(1, lastOffCalls)
+        rig.session.stop()
+    }
+
+    @Test
+    fun `turning the last host off by its switch deletes the push token`() = runTest {
+        val rig = rig(script(), script())
+        installs.save(hostId, "kept-install-id")
+        rig.coordinator.load()
+        rig.session.start()
+        rig.online(1)
+        withTimeout(60_000) { rig.coordinator.status.first { it[hostId] == PushStatus.Registered } }
+        rig.coordinator.setEnabled(hostId, false, rig.session)
+        assertEquals(1, lastOffCalls)
+        rig.session.stop()
+    }
+
+    @Test
+    fun `a registration still in flight when Pro lapses does not report itself registered`() = runTest {
+        val rig = rig(script())
+        installs.save(hostId, "kept-install-id")
+        rig.coordinator.load()
+        relay.gate = kotlinx.coroutines.CompletableDeferred()
+        rig.session.start()
+        rig.online(1)
+        withTimeout(60_000) { rig.coordinator.status.first { it[hostId] == PushStatus.Working } }
+        settle()
+        pro = false
+        relay.gate!!.complete(Unit)
+        settle()
+        assertEquals(PushStatus.Working, rig.coordinator.status.value[hostId])
         rig.session.stop()
     }
 }

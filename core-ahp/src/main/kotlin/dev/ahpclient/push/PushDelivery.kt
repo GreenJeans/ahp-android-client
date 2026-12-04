@@ -15,8 +15,9 @@ data class PushPost(
  * Decides what an FCM data message is shown as. A message opened with a host's key and readable is shown as the host worded it, deep-linking
  * to the session only on that host. Anything else (no `wp`, no key that opens it, a body that is not a notice) is shown as the fixed
  * [PushNotice.PLACEHOLDER_TITLE] and nothing of the message, when it came at high priority or `urgency: high`: Android expects every
- * high-priority message to end in a notification. A normal-priority message that cannot be read is dropped (it would only have said that a
- * session finished, and the placeholder says something else).
+ * high-priority message to end in a notification, unless the phone holds no push keys at all (then it cannot be for this phone: dropped). A
+ * normal-priority message that cannot be read is dropped (it would only have said that a session finished, and the placeholder says
+ * something else).
  */
 object PushDelivery {
     /** The tag placeholders share, so a run of unreadable messages is one notification, not many. */
@@ -26,8 +27,11 @@ object PushDelivery {
      * @param opened the host whose key opened the message and what it said (null notice: opened but not a notice), or null when none did.
      * @param highPriority FCM delivered it as a high-priority message.
      * @param urgency the relay's copy of the Web Push `Urgency` header, if it gave one.
+     * @param hasKeys whether this phone holds push keys for any host (true when that could not be read). With none, nothing here can be for
+     * this phone any more (Notifications are off everywhere, or the host kept a registration the app took back while it was offline), so a
+     * message that does not open is dropped rather than shown as a placeholder with nothing behind it.
      */
-    fun decide(opened: Opened?, highPriority: Boolean, urgency: String?): PushPost? {
+    fun decide(opened: Opened?, highPriority: Boolean, urgency: String?, hasKeys: Boolean = true): PushPost? {
         val notice = opened?.notice
         if (opened != null && notice != null) {
             return PushPost(
@@ -39,6 +43,7 @@ object PushDelivery {
                 uri = notice.uri,
             )
         }
+        if (!hasKeys) return null
         if (!highPriority && urgency?.trim()?.lowercase() != "high") return null
         return PushPost(needsInput = true, title = PushNotice.PLACEHOLDER_TITLE, body = null, tag = PLACEHOLDER_TAG, hostId = opened?.hostId, uri = null)
     }

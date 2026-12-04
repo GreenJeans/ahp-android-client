@@ -65,6 +65,12 @@ class PushCoordinator(
     private val isDirect: (hostId: String) -> Boolean = { false },
     /** How long a best-effort removal may hold up a sign-out or a host's removal. */
     private val removeTimeoutMs: Long = 3_000,
+    /**
+     * Runs when the last host with Notifications on is turned off, forgotten or signed out of: on Android it deletes the FCM token, so a
+     * registration a host still holds (it was offline when it was taken back) reaches a dead token rather than this phone. Not on Pro
+     * lapsing: the consent is kept there. Best effort; a failure is ignored.
+     */
+    private val onLastOff: suspend () -> Unit = {},
 ) : HostPushHooks {
     private val _installIds = MutableStateFlow<Map<String, String>>(emptyMap())
 
@@ -124,8 +130,8 @@ class PushCoordinator(
         if (!isOn(hostId) || session.push.grant == null) return _status.value[hostId] ?: PushStatus.Off
         setStatus(hostId, PushStatus.Working)
         val result = lock.withLock { registrar.ensure(hostId, session.push) }
-        // A switch turned off while this ran wins.
-        if (isOn(hostId)) setStatus(hostId, result)
+        // A switch turned off, or Pro lapsing, while this ran wins: its Off is not overwritten.
+        if (isOn(hostId) && entitled()) setStatus(hostId, result)
         return result
     }
 
@@ -156,6 +162,7 @@ class PushCoordinator(
         setStatus(hostId, PushStatus.Off)
         lock.withLock { withTimeoutOrNull(removeTimeoutMs) { registrar.unregister(hostId, session?.push) } }
         session?.restart()
+        lastOffIfNone()
         return try {
             installs.save(hostId, null)
             true
@@ -203,6 +210,19 @@ class PushCoordinator(
             installs.save(hostId, null)
         } catch (_: IOException) {
             // Gone for this run; an entry for a host that no longer exists is never read.
+        }
+        if (wasOn) lastOffIfNone()
+    }
+
+    /** Called right after one host's Notifications went off: when that was the last one on, [onLastOff] runs. */
+    private suspend fun lastOffIfNone() {
+        if (_installIds.value.isNotEmpty()) return
+        try {
+            withTimeoutOrNull(removeTimeoutMs) { onLastOff() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best effort: the token stays, and the delivery side drops what no key opens.
         }
     }
 
