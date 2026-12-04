@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.ahpclient.ai.NanoStatus
 import dev.ahpclient.app.BillingResult
+import dev.ahpclient.push.PushToggleView
 import dev.ahpclient.app.DirectEntry
 import dev.ahpclient.direct.DirectHost
 import dev.ahpclient.state.AiProviderKind
@@ -121,6 +122,10 @@ fun SettingsScreen(
     onRestorePro: (suspend () -> BillingResult)? = null,
     /** Debug-only callback to toggle between Free and Pro tiers directly from Settings; null in release builds and standard tests. */
     onDebugProChange: ((Boolean) -> Unit)? = null,
+    /** The Notifications (push) switch for the connected host; null where push is not offered, and then no switch is shown. */
+    pushToggle: PushToggleView? = null,
+    onPushChange: (Boolean) -> Unit = {},
+    onCopyText: (String) -> Unit = {},
 ) {
     ScreenScaffold(title = "Settings", onBack = onBack, backLabel = "Back", titleTag = "settings_title", modifier = modifier) {
         Column(
@@ -160,8 +165,12 @@ fun SettingsScreen(
                 TilePadding { MonitorToggle(monitorEnabled, notificationsAllowed, onMonitorChange, proUnlocked = proUnlocked) }
             }
             Spacer(Modifier.height(Design.Gap))
-            TileCard(shape = connectedShape(1, 2)) {
+            TileCard(shape = connectedShape(1, if (pushToggle != null) 3 else 2)) {
                 TilePadding { FinishedAllToggle(finishedAll, monitorEnabled, onFinishedAll, proUnlocked = proUnlocked) }
+            }
+            if (pushToggle != null) {
+                Spacer(Modifier.height(Design.Gap))
+                TileCard(shape = connectedShape(2, 3)) { TilePadding { PushToggle(pushToggle, onPushChange, onCopyText) } }
             }
             SectionHeader("Permissions")
             Text(

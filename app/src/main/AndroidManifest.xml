@@ -61,6 +61,24 @@
         <receiver
             android:name=".monitor.AnswerReceiver"
             android:exported="false" />
+        <!--
+            Push (Hostline relay -> FCM): a data message carrying a host's sealed Web Push message, opened here with the keys of the host it
+            is for. Exported only to Firebase's own intent, as every FirebaseMessagingService is.
+        -->
+        <service
+            android:name=".push.HostlineMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <!-- No push token is made until Notifications are turned on for a host: Firebase does not register this phone at start. -->
+        <meta-data
+            android:name="firebase_messaging_auto_init_enabled"
+            android:value="false" />
+        <meta-data
+            android:name="firebase_analytics_collection_deactivated"
+            android:value="true" />
         <service
             android:name=".monitor.MonitorTileService"
             android:exported="true"

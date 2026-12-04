@@ -133,13 +133,22 @@ internal class HostScript(
     val onRootSubscribe: ((id: Long?) -> String?)? = null,
     /** The protocol version `initialize` reports the host chose; null keeps the live fixture's (1.0.0, which gates the 1.1.0 features off). */
     val protocolVersion: String? = null,
+    /** The `_meta` `initialize` reports, as JSON; null for the fixture's own. */
+    val initializeMeta: String? = null,
+    /** Answers any method the script does not (a plugin's `x-` commands, say); null by default, a host that stays silent. */
+    val onOther: (method: String, id: Long?, params: JsonObject) -> String? = { _, _, _ -> null },
 ) {
     fun reply(method: String, id: Long?, params: JsonObject): String? = when (method) {
         "initialize" -> initializeReply(id, params)
         "listSessions" -> result(id, listJson)
         "subscribe" -> {
             val channel = params["channel"]!!.jsonPrimitive.content
-            if (channel.startsWith("ahp-chat:/") && onChatSubscribe != null) onChatSubscribe.invoke(id, params) else subscribeReply(id, channel)
+            when {
+                // A plugin's own channel (`x-ahpd-push://`, say) is the script's to answer.
+                channel.startsWith("x-") -> onOther(method, id, params)
+                channel.startsWith("ahp-chat:/") && onChatSubscribe != null -> onChatSubscribe.invoke(id, params)
+                else -> subscribeReply(id, channel)
+            }
         }
         "fetchTurns" -> result(id, "{}")
         "reconnect" -> onReconnect(id)
@@ -147,7 +156,7 @@ internal class HostScript(
         "createSession", "createChat", "disposeSession", "disposeChat" -> onCommand(method, id, params)
         "resourceRead" -> onResourceRead(id, params)
         "resolveSessionConfig" -> onResolveConfig(id, params)
-        else -> null
+        else -> onOther(method, id, params)
     }
 
     private fun initializeReply(id: Long?, params: JsonObject): String {
@@ -165,7 +174,8 @@ internal class HostScript(
         val versioned = protocolVersion?.let { JsonObject(base + ("protocolVersion" to JsonPrimitive(it))) } ?: base
         val merged = JsonObject(versioned + ("snapshots" to JsonArray(snapshots + sessionSnapshots + terminalSnapshots)))
         val withAutomations = automations?.let { JsonObject(merged + ("automations" to Json.parseToJsonElement(it))) } ?: merged
-        return result(id, withAutomations.toString())
+        val withMeta = initializeMeta?.let { JsonObject(withAutomations + ("_meta" to Json.parseToJsonElement(it))) } ?: withAutomations
+        return result(id, withMeta.toString())
     }
 
     /** Puts the scripted terminal catalogue into the root snapshot, when there is one. */
@@ -220,6 +230,8 @@ internal class ScriptedConnector(
     private val maxQueuedNotifications: Int = MAX_QUEUED_NOTIFICATIONS,
     /** How long each connection waits for a reply to a request; long, a host that never answers stays silent past any other bound. */
     private val requestTimeoutMs: Long = 5_000,
+    /** Asked on every connection when given, in place of [policy]: as the app's connectors ask their consents. */
+    private val policyFor: (() -> CapabilityPolicy)? = null,
 ) : dev.ahpclient.state.HostConnector {
     private val queue = ArrayDeque(scripts.toList())
     val connects = mutableListOf<Pair<String, Long>>()
@@ -231,6 +243,6 @@ internal class ScriptedConnector(
         script.failure?.let { throw it }
         val socket = FakeSocket(script::reply)
         sockets += socket
-        return AhpConnection(socket, scope, policy, clientId, initialServerSeq, requestTimeoutMs = requestTimeoutMs, maxQueuedNotifications = maxQueuedNotifications)
+        return AhpConnection(socket, scope, policyFor?.invoke() ?: policy, clientId, initialServerSeq, requestTimeoutMs = requestTimeoutMs, maxQueuedNotifications = maxQueuedNotifications)
     }
 }

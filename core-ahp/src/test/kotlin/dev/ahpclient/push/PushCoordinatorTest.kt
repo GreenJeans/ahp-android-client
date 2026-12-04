@@ -1,0 +1,185 @@
+package dev.ahpclient.push
+
+import com.microsoft.agenthostprotocol.generated.Implementation
+import dev.ahpclient.ahp.CapabilityPolicy
+import dev.ahpclient.app.ConnectedHost
+import dev.ahpclient.app.HostRef
+import dev.ahpclient.direct.DirectHost
+import dev.ahpclient.state.Backoff
+import dev.ahpclient.state.ConnState
+import dev.ahpclient.state.HostScript
+import dev.ahpclient.state.HostSession
+import dev.ahpclient.state.ScriptedConnector
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Push registration across a real [HostSession]'s connections: the consent folded into each connection's policy, and what follows. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class PushCoordinatorTest {
+    private val info = Implementation(name = "ahp-android-client-test", version = "0.0.1")
+    private val hostId = "direct:h1"
+    private val manifest = """{"ahpd.resourceProviders":{"push":{"manifest":{"oneOf":[{"properties":{"transport":{"enum":["webpush"]}}}]}}}}"""
+    private val host = FakePushHost()
+    private val keyring = MemoryKeyring()
+    private val relay = FakeRelay()
+    private val installs = InMemoryPushInstallStore()
+    private var pro = true
+
+    private class Rig(val connector: ScriptedConnector, val session: HostSession, val coordinator: PushCoordinator) {
+        fun pushFrames(): List<String> = connector.sockets.flatMap { socket ->
+            socket.sent.mapNotNull { frame ->
+                val method = frame["method"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                val params = frame["params"]?.toString().orEmpty()
+                method.takeIf { it.startsWith("x-ahpd/push") || "push:" in params || "x-ahpd-push" in params }
+            }
+        }
+    }
+
+    private fun script(meta: String? = manifest) = HostScript(
+        initializeMeta = meta,
+        onOther = { method, id, params -> host.reply(method, id, params) },
+        onResourceRead = { id, params -> host.reply("resourceRead", id, params) },
+    )
+
+    private fun TestScope.rig(vararg scripts: HostScript): Rig {
+        lateinit var coordinator: PushCoordinator
+        val connector = ScriptedConnector(*scripts, policyFor = { CapabilityPolicy.READ.withPush(coordinator.grantFor(hostId)) })
+        val session = HostSession(connector, backgroundScope, info, Backoff(), "client-1")
+        coordinator = PushCoordinator(installs, PushRegistrar(keyring, relay, { "fcm-token" }), "android", { pro }, backgroundScope, isDirect = { it.startsWith("direct:") })
+        coordinator.attach(MutableStateFlow(listOf(ConnectedHost(HostRef.Direct(DirectHost(hostId, "Desk", "ws://desk:9187")), session))))
+        return Rig(connector, session, coordinator)
+    }
+
+    private suspend fun Rig.online(connection: Int) = withTimeout(60_000) {
+        session.connection.first { it == ConnState.Online && connector.sockets.size == connection }
+    }
+
+    private fun TestScope.settle() {
+        repeat(5) {
+            advanceTimeBy(50)
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `with Notifications off nothing push-related is ever sent`() = runTest {
+        val rig = rig(script())
+        rig.session.start()
+        rig.online(1)
+        settle()
+        assertTrue(rig.pushFrames().isEmpty())
+        assertNull(rig.coordinator.grantFor(hostId))
+        assertTrue(host.puts.isEmpty())
+        rig.session.stop()
+    }
+
+    @Test
+    fun `turning it on reconnects and registers, and turning it off takes the device back on the granted connection and reconnects without`() = runTest {
+        val rig = rig(script(), script(), script())
+        rig.session.start()
+        rig.online(1)
+        assertTrue(rig.coordinator.setEnabled(hostId, true, rig.session))
+        rig.online(2)
+        withTimeout(60_000) { rig.coordinator.status.first { it[hostId] == PushStatus.Registered } }
+        val ownId = assertNotNull(installs.load()[hostId])
+        assertEquals(listOf(ownId), host.puts.map { it["id"]!!.jsonPrimitive.content })
+        assertNotNull(keyring.keys[hostId])
+
+        assertTrue(rig.coordinator.setEnabled(hostId, false, rig.session))
+        assertEquals(listOf(ownId), host.removes)
+        assertTrue(keyring.keys.isEmpty())
+        assertFalse(installs.load().containsKey(hostId))
+        rig.online(3)
+        settle()
+        // The third connection was made without the grant, and sent nothing push-related.
+        assertTrue(rig.connector.sockets[2].sent.none { "push" in it.toString() })
+        assertEquals(PushStatus.Off, rig.coordinator.status.value[hostId])
+        rig.session.stop()
+    }
+
+    @Test
+    fun `a host that dropped this install gets it put again at the next connection`() = runTest {
+        val rig = rig(script(), script())
+        installs.save(hostId, "kept-install-id")
+        rig.coordinator.load()
+        rig.session.start()
+        rig.online(1)
+        withTimeout(60_000) { rig.coordinator.status.first { it[hostId] == PushStatus.Registered } }
+        host.devices.clear()
+        rig.session.restart()
+        rig.online(2)
+        withTimeout(60_000) { rig.coordinator.status.first { it[hostId] == PushStatus.Registered } }
+        settle()
+        assertEquals(listOf("kept-install-id", "kept-install-id"), host.puts.map { it["id"]!!.jsonPrimitive.content })
+        assertEquals(1, relay.calls.size)
+        rig.session.stop()
+    }
+
+    @Test
+    fun `a host without the push manifest is told apart and sent nothing`() = runTest {
+        val rig = rig(script(meta = null))
+        installs.save(hostId, "kept-install-id")
+        rig.coordinator.load()
+        rig.session.start()
+        rig.online(1)
+        withTimeout(60_000) { rig.coordinator.status.first { it[hostId] == PushStatus.HostTooOld } }
+        assertTrue(rig.pushFrames().isEmpty())
+        rig.session.stop()
+    }
+
+    @Test
+    fun `Pro lapsing takes the device back and reconnects without the grant, keeping the consent`() = runTest {
+        val rig = rig(script(), script())
+        installs.save(hostId, "kept-install-id")
+        rig.coordinator.load()
+        rig.session.start()
+        rig.online(1)
+        withTimeout(60_000) { rig.coordinator.status.first { it[hostId] == PushStatus.Registered } }
+        val live = listOf(ConnectedHost(HostRef.Direct(DirectHost(hostId, "Desk", "ws://desk:9187")), rig.session))
+        // As the controller calls it: removed while Pro still holds, reconnected only once it is off.
+        rig.coordinator.proLapsed(live)
+        assertEquals(listOf("kept-install-id"), host.removes)
+        assertEquals(1, rig.connector.sockets.size)
+        pro = false
+        rig.coordinator.afterProLapsed(live)
+        assertNull(rig.coordinator.grantFor(hostId))
+        assertTrue(rig.coordinator.isOn(hostId))
+        rig.online(2)
+        settle()
+        assertTrue(rig.connector.sockets[1].sent.none { "push" in it.toString() })
+        // Turning it on again is refused without Pro.
+        assertFalse(rig.coordinator.setEnabled("direct:other", true, null))
+        rig.session.stop()
+    }
+
+    @Test
+    fun `removing a host takes the device back and forgets its consent and keys, and sign-out forgets only tunnel hosts`() = runTest {
+        val rig = rig(script())
+        installs.save(hostId, "kept-install-id")
+        installs.save("tunnel-1", "tunnel-install")
+        rig.coordinator.load()
+        rig.session.start()
+        rig.online(1)
+        withTimeout(60_000) { rig.coordinator.status.first { it[hostId] == PushStatus.Registered } }
+        rig.coordinator.signedOut(emptyList())
+        assertEquals(setOf(hostId), installs.load().keys)
+        rig.coordinator.hostRemoved(hostId, rig.session)
+        assertEquals(listOf("kept-install-id"), host.removes)
+        assertTrue(installs.load().isEmpty())
+        assertTrue(keyring.keys.isEmpty())
+        rig.session.stop()
+    }
+}

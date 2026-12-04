@@ -1,6 +1,8 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    // Reads app/google-services.json (the Firebase project for push) into resources, so Firebase Messaging starts by itself.
+    alias(libs.plugins.google.services)
 }
 
 android {
@@ -99,6 +101,10 @@ dependencies {
     implementation(libs.markdown.renderer.m3)
     implementation(libs.billing.ktx)
     implementation(libs.mlkit.genai.prompt)
+    // Push: the relay forwards a host's sealed Web Push message as an FCM data message, opened on the phone (see push/).
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
+    implementation(libs.coroutines.play.services)
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
 

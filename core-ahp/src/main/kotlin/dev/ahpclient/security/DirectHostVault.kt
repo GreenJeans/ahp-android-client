@@ -46,6 +46,9 @@ class DirectHostVault(private val box: SecureBox, private val store: BlobStore) 
     /** Whether a token is saved for [hostId]. */
     suspend fun has(hostId: String): Boolean = lock.withLock { hostId in readAll() }
 
+    /** The ids that have something saved (used by the push keyring, which keeps one sealed record per host in a vault of its own). */
+    suspend fun hostIds(): Set<String> = lock.withLock { readAll().keys.toSet() }
+
     private suspend fun readAll(): Map<String, String> {
         val blob = store.read() ?: return emptyMap()
         return try {

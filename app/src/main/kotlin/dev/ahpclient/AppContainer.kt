@@ -35,6 +35,16 @@ import dev.ahpclient.monitor.NotificationFinishedSink
 import dev.ahpclient.monitor.NotificationInputNeededSink
 import dev.ahpclient.monitor.NotificationMonitorProblemSink
 import dev.ahpclient.security.AndroidSessionListCache
+import dev.ahpclient.direct.DirectHost
+import dev.ahpclient.push.AndroidPushKeyring
+import dev.ahpclient.push.FcmPushTokens
+import dev.ahpclient.push.OkHttpPushRelay
+import dev.ahpclient.push.PrefsPushInstallStore
+import dev.ahpclient.push.PushCoordinator
+import dev.ahpclient.push.PushRegistrar
+import android.util.Base64
+import java.security.SecureRandom
+import java.util.Locale
 import dev.ahpclient.security.AndroidTokenVault
 import dev.ahpclient.security.DataStoreBlobStore
 import dev.ahpclient.security.dataStoreFor
@@ -168,7 +178,8 @@ class AppContainer(context: Context) {
             lastHost = PrefsLastHostStore(prefs),
             sessions = HostSessionFactory { tunnel, accessToken ->
                 HostSession(
-                    TunnelHostConnector(devTunnels, gateway, tunnel, accessToken, policy = interaction::policy), appScope, clientInfo,
+                    // The tier, plus the Notifications consent of this host when it is on (and Pro is unlocked): see PushCoordinator.
+                    TunnelHostConnector(devTunnels, gateway, tunnel, accessToken, policy = { interaction.policy().withPush(push.grantFor(tunnel.tunnelId)) }), appScope, clientInfo,
                     network = network.state, cache = sessionList, cacheKey = tunnel.tunnelId,
                     note = { if (debuggable) Log.i(CONN_TAG, it) },
                 ).also { if (debuggable) logConnection(it) }
@@ -187,7 +198,7 @@ class AppContainer(context: Context) {
             directVault = directVault,
             directSessions = DirectSessionFactory { host, token, consent ->
                 HostSession(
-                    DirectHostConnector(directOpener, host, token, policy = consent::policy), appScope, clientInfo,
+                    DirectHostConnector(directOpener, host, token, policy = { consent.policy().withPush(push.grantFor(host.id)) }), appScope, clientInfo,
                     network = network.state, cache = sessionList, cacheKey = host.id,
                     note = { if (debuggable) Log.i(CONN_TAG, it) },
                 ).also { if (debuggable) logConnection(it) }
@@ -203,7 +214,57 @@ class AppContainer(context: Context) {
             },
             pro = pro,
             billing = billingGateway,
+            pushHooks = push,
         )
+    }
+
+    /** Each host's Web Push keys, sealed at rest, read by the push service to open a message. */
+    val pushKeyring: AndroidPushKeyring by lazy { AndroidPushKeyring(appContext) }
+
+    /** The phone's FCM token; none on a phone without Google Play services. */
+    val pushTokens: FcmPushTokens by lazy { FcmPushTokens(appContext) }
+
+    /**
+     * Push registration: the per-host Notifications consent (off by default; Pro-gated), folded into each connection's policy, and the
+     * registration it leads to on each connection (see [PushCoordinator]). The registration's record says `audience: person`.
+     */
+    val push: PushCoordinator by lazy {
+        PushCoordinator(
+            installs = PrefsPushInstallStore(prefs),
+            registrar = PushRegistrar(pushKeyring, OkHttpPushRelay(http), pushTokens, lang = { Locale.getDefault().toLanguageTag() }),
+            platform = "android",
+            entitled = { pro.unlocked.value },
+            scope = appScope,
+            isDirect = { it.startsWith(DirectHost.ID_PREFIX) },
+        )
+    }
+
+    /**
+     * A random value only this install knows, put in every push notification's intent: the activity is exported, so a push deep link (which
+     * may connect to a saved host) is acted on only when it carries this. Made once and kept in the app's private preferences.
+     */
+    val pushIntentSecret: String by lazy {
+        val stored = appContext.getSharedPreferences("ahp_push", Context.MODE_PRIVATE)
+        stored.getString("intent_secret", null) ?: run {
+            val bytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
+            val made = Base64.encodeToString(bytes, Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)
+            stored.edit().putString("intent_secret", made).apply()
+            made
+        }
+    }
+
+    /** The FCM token changed: live hosts with Notifications on register it now. */
+    fun pushTokenChanged() {
+        appScope.launch { push.tokenChanged(controller.connectedHosts.value) }
+    }
+
+    /** Turns Notifications on or off for [hostId], with its live session if it is connected. */
+    fun setPush(hostId: String, on: Boolean, done: (Boolean) -> Unit = {}) {
+        appScope.launch {
+            val session = controller.connectedHosts.value.firstOrNull { it.host.id == hostId }?.session
+            val saved = push.setEnabled(hostId, on, session)
+            withContext(Dispatchers.Main) { done(saved) }
+        }
     }
 
     /**
@@ -351,6 +412,7 @@ class AppContainer(context: Context) {
     fun start() {
         if (started.compareAndSet(false, true)) {
             controller.start()
+            push.attach(controller.connectedHosts)
             monitor.start()
             if (!debuggable && !githubBuild) {
                 // Reconcile any existing, newly completed, or refunded Google Play Pro purchase on cold start.

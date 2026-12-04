@@ -1,0 +1,8 @@
+{
+"client": [
+{"api_key": [{"current_key": "AIzaSyBP27pswztTP6K8qeRSiKtRQupsp-kQlK4"}], "client_info": {"android_client_info": {"package_name": "com.greenjeans.ahpclient"}, "mobilesdk_app_id": "1:166061683401:android:8934cc712d7fd4a249d318"}, "oauth_client": [], "services": {"appinvite_service": {"other_platform_oauth_client": []}}}
+],
+"configuration_version": "1",
+"project_info": {"project_id": "hostline-15ecc", "project_number": "166061683401", "storage_bucket": "hostline-15ecc.firebasestorage.app"},
+"retrieved_at": {"user_local": "2026-11-28T17:18:01.740-08:00", "user_timezone": "America/Los_Angeles", "utc": "2026-11-29T01:18:01.740Z"}
+}

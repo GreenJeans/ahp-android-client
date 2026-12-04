@@ -136,6 +136,10 @@ Subscriptions*); a first IAP cannot be submitted on its own.
   the optional AI quick-reply providers) — publish the updated copy there before submitting for review.
 - `PrivacyInfo.xcprivacy` already declares: no tracking, no collected data, UserDefaults (`CA92.1`) and
   file timestamps (`C617.1`).
+- **Push (follow-up iOS PR, design `b86e36a`):** Android now offers opt-in push through the developer's Hostline push relay
+  (end-to-end encrypted; the policy names the routing metadata the relay and FCM see). The iOS build does not use it yet, so the
+  label above stays as is for the current iOS version; the iOS push PR revisits this section and `PrivacyInfo.xcprivacy` (APNs
+  device token sent to the relay → likely *Identifiers → Device ID*, App Functionality, not linked, no tracking).
 
 ## 5. Age Rating
 

@@ -14,6 +14,7 @@ import com.microsoft.agenthostprotocol.generated.AutomationRunLifecycleRunning
 import com.microsoft.agenthostprotocol.generated.ChatSource
 import com.microsoft.agenthostprotocol.generated.Message
 import dev.ahpclient.state.Automations
+import dev.ahpclient.push.HostPushHooks
 import dev.ahpclient.state.HostWideConfirmation
 import dev.ahpclient.state.MasterSwitch
 import dev.ahpclient.state.MasterSwitchBlock
@@ -159,6 +160,8 @@ class AppController(
     private val pro: ProEntitlement = ProEntitlement(),
     /** Platform billing gateway for purchasing or restoring the Pro entitlement. */
     private val billing: BillingGateway = UnavailableBillingGateway,
+    /** Told before hosts are left for good and when Pro changes, so push registrations can be taken back. The default does nothing. */
+    private val pushHooks: HostPushHooks = HostPushHooks.NONE,
 ) {
     private val _state = MutableStateFlow<AppState>(AppState.Restoring)
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -364,6 +367,7 @@ class AppController(
         scope.launch {
             pro.load()
             interaction.load()
+            pushHooks.load()
             loadDirectHosts()
             restore()
         }
@@ -421,12 +425,16 @@ class AppController(
      * had given hold again and the live sessions reconnect under them.
      */
     suspend fun setProUnlocked(on: Boolean): Boolean {
+        val wasUnlocked = pro.unlocked.value
+        // Taken back while the connections that hold the grant are still up, before any of them is stopped below.
+        if (!on && wasUnlocked) pushHooks.proLapsed(_connectedHosts.value)
         val saved = pro.setUnlocked(on)
         if (pro.unlocked.value) {
             val consents = listOf(interaction) + platformSynchronized(directConsents) { directConsents.values.toList() }
             val before = consents.map { it.policy() }
             consents.forEach { it.restoreEntitlement() }
             if (consents.map { it.policy() } != before) allLiveSessions().forEach { it.restart() }
+            if (!wasUnlocked) pushHooks.proRestored(_connectedHosts.value)
         } else {
             val hadWrite = interaction.allowed.value || platformSynchronized(directConsents) { directConsents.values.any { it.allowed.value } }
             interaction.revokeEntitlement()
@@ -436,6 +444,7 @@ class AppController(
             if (hadWrite) {
                 allLiveSessions().forEach { it.restart() }
             }
+            if (wasUnlocked) pushHooks.afterProLapsed(_connectedHosts.value)
         }
         return saved
     }
@@ -590,6 +599,8 @@ class AppController(
      */
     suspend fun removeDirectHost(id: String) {
         val host = directHosts.firstOrNull { it.id == id } ?: return
+        // Its push registration is taken back on its own live connection, if any, before that connection is ended.
+        pushHooks.hostRemoved(id, sessionOf(id))
         disconnectFrom(id)
         directHosts = directHosts.filter { it.id != id }
         try {
@@ -606,6 +617,10 @@ class AppController(
         safeClearCache()
         publishDirect()
     }
+
+    /** The live session of the host with [id], whether it is focused or connected in the background, or null. */
+    private fun sessionOf(id: String): HostSession? =
+        _connectedHosts.value.firstOrNull { it.host.id == id }?.session ?: (_state.value as? AppState.Connected)?.takeIf { it.host.id == id }?.session
 
     /** Leaves the host with [id] if it is connected when this gets the lock: another connected host stays up. */
     @Synchronized
@@ -837,6 +852,63 @@ class AppController(
         if (current.open != null) return
         val store = current.session.openSession(uri)
         if (!_state.compareAndSet(current, current.copy(open = OpenSession(uri, store)))) current.session.closeSession(uri)
+    }
+
+    /** Every connected host, the focused one included. */
+    private fun liveHosts(): List<ConnectedHost> {
+        val current = _state.value as? AppState.Connected
+        val list = _connectedHosts.value
+        return if (current == null || list.any { it.host.id == current.host.id }) list else list + ConnectedHost(current.host, current.session)
+    }
+
+    @Volatile
+    private var pushOpenJob: Job? = null
+
+    /**
+     * Opens what a push notification points at: [uri], a session on the host [hostId] (the host whose key opened the notification). Unlike
+     * [focusSession] it does not need the app to be connected yet, which on a cold start it is not: it waits for the saved sign-in to be
+     * restored, connects to [hostId] (switching to it, or adding it alongside with Pro), waits for that host's own session list, and opens [uri]
+     * only if that host lists it; otherwise it shows that host's inbox. A host the app does not know (removed since, or another account's) is
+     * ignored. A later tap replaces an earlier one still waiting.
+     */
+    fun openFromPush(hostId: String, uri: String?, waitMs: Long = PUSH_OPEN_WAIT_MS) {
+        pushOpenJob?.cancel()
+        pushOpenJob = scope.launch {
+            withTimeoutOrNull(waitMs) {
+                _state.first { it !is AppState.Restoring }
+                val target = pushTarget(hostId) ?: return@withTimeoutOrNull
+                val session = connectForPush(target) ?: return@withTimeoutOrNull
+                session.connection.first { it == ConnState.Online }
+                session.root.stale.first { !it }
+                val listed = uri != null && session.root.sessions.value.any { it.resource == uri }
+                val current = _state.value as? AppState.Connected ?: return@withTimeoutOrNull
+                if (current.session !== session) return@withTimeoutOrNull
+                if (listed) focusSession(uri!!) else closeSession()
+            }
+        }
+    }
+
+    /** The host a notification names, as the app knows it now: one connected, one added by address, or one of the account's tunnel hosts. */
+    private suspend fun pushTarget(hostId: String): HostRef? {
+        liveHosts().firstOrNull { it.host.id == hostId }?.let { return it.host }
+        directHosts.firstOrNull { it.id == hostId }?.let { return HostRef.Direct(it) }
+        if (token == null) return null
+        val loaded = _hosts.first { it.list !is HostList.Loading }.list as? HostList.Loaded ?: return null
+        return loaded.hosts.firstOrNull { it.tunnel.tunnelId == hostId }?.let { HostRef.Tunnel(it.tunnel) }
+    }
+
+    /** Makes [target] the focused host, connecting to it if it is not; null when the screen cannot get there (signed out meanwhile). */
+    private fun connectForPush(target: HostRef): HostSession? {
+        if (_state.value is AppState.SignedOut && target is HostRef.Direct) useDirectHosts()
+        val live = liveHosts().firstOrNull { it.host.id == target.id }
+        when (val now = _state.value) {
+            is AppState.Connected -> if (now.host.id != target.id) {
+                if (live != null) connectHost(target) else if (pro.unlocked.value) connectHost(target) else switchHost(target)
+            }
+            AppState.Hosts -> switchHost(target)
+            else -> return null
+        }
+        return (_state.value as? AppState.Connected)?.takeIf { it.host.id == target.id }?.session
     }
 
     /** Opens the session a notification points at, replacing any detail already open. Ignores a session no connected host lists. */
@@ -1772,6 +1844,8 @@ class AppController(
         cancelHostsJob()
         cancelWatchJob()
         forgetExpansions()
+        // The tunnel hosts' push registrations are taken back while their connections are still up.
+        pushHooks.signedOut(liveHosts())
         // Stopped without saving its session list: the cache is wiped below, and nothing may write it again after that.
         val activeSessions = allLiveSessions()
         _connectedHosts.value = emptyList()
@@ -1800,6 +1874,7 @@ class AppController(
      */
     private suspend fun dropSignInKeepingConnection() = withContext(NonCancellable) {
         cancelHostsJob()
+        pushHooks.signedOut(liveHosts())
         interaction.set(false)
         autoConnectPending.set(false)
         token = null
@@ -1874,6 +1949,9 @@ class AppController(
 
     private companion object {
         const val MAX_REMEMBERED_CHATS = 20
+
+        /** How long a tapped push notification waits for the sign-in, the connection and the host's own list before giving up. */
+        const val PUSH_OPEN_WAIT_MS = 30_000L
 
         /** How many chats a session keeps subscribed besides the one on screen. */
         const val MAX_WARM_CHATS = 3

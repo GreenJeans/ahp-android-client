@@ -1,0 +1,47 @@
+package dev.ahpclient.push
+
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import dev.ahpclient.AhpApp
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Receives what the Hostline relay forwards: an FCM data message whose `wp` is a host's Web Push message, sealed for this install (RFC 8291),
+ * base64url, beside the relay's copies of its `ttl`, `urgency` and `topic`. It is tried with each host's keys; the host whose keys open it is
+ * the one it came from, and only a session on that host is ever opened from it. Every high-priority message ends in a notification: one that
+ * cannot be opened or read is the fixed placeholder, with nothing of the message in it. Nothing here throws out of the service.
+ */
+class HostlineMessagingService : FirebaseMessagingService() {
+    private val container get() = (application as AhpApp).container
+
+    override fun onMessageReceived(message: RemoteMessage) {
+        val data = message.data
+        val high = message.priority == RemoteMessage.PRIORITY_HIGH || message.originalPriority == RemoteMessage.PRIORITY_HIGH
+        val urgency = data["urgency"]
+        val post = try {
+            val opened = data["wp"]?.let { wp ->
+                // FCM gives a data message about ten seconds; the keys are read from the sealed store well inside that.
+                val keys = runBlocking { withTimeoutOrNull(KEYS_TIMEOUT_MS) { container.pushKeyring.allKeys() } }.orEmpty()
+                PushDelivery.trialOpen(keys) { WebPushCrypto.openBase64(wp, it) }
+            }
+            PushDelivery.decide(opened, high, urgency)
+        } catch (_: Exception) {
+            PushDelivery.decide(null, high, urgency)
+        } ?: return
+        try {
+            PushNotifier(this, container.pushIntentSecret).post(post)
+        } catch (_: RuntimeException) {
+            // A notification the system refused (blocked channel, a bad tag): nothing more can be shown from here.
+        }
+    }
+
+    /** A new token: the live hosts with Notifications on register it now; the others at their next connection (the relay has no update call). */
+    override fun onNewToken(token: String) {
+        container.pushTokenChanged()
+    }
+
+    private companion object {
+        const val KEYS_TIMEOUT_MS = 5_000L
+    }
+}

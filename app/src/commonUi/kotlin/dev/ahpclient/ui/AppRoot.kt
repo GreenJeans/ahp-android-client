@@ -65,6 +65,8 @@ import dev.ahpclient.ui.chat.RichModalRequest
 import dev.ahpclient.ui.chat.rememberTranscript
 import dev.ahpclient.ui.theme.AhpTheme
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import dev.ahpclient.push.PushToggle
 
 /** Picks the screen for the current [AppState]. Holds no state of its own beyond what the controller and the settings expose. */
 @Composable
@@ -80,6 +82,8 @@ fun AppRoot(
     /** How many notification taps asked for a session; each one closes the side menu, even when that session is already open. */
     sessionRequests: Int = 0,
     quickReplyProvider: QuickReplyController? = null,
+    /** Push notifications from hosts, where the platform has them; null shows no Notifications switch. */
+    push: PushSettingsUi? = null,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     val catalog by controller.hosts.collectAsStateWithLifecycle()
@@ -94,7 +98,7 @@ fun AppRoot(
                     AppState.Restoring -> Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).testTag("restoring"), contentAlignment = Alignment.Center) { Busy("Loading…") }
                     is AppState.SignedOut -> SignInScreen(current, controller::signIn, controller::cancelSignIn, onOpenGitHub, onCopyCode, onUseDirect = controller::useDirectHosts, onTryDemo = controller::openDemoWorkspace)
                     // One call for both, so that going from the host list to a host (and back) keeps the menu, and the sheet over it, as they are.
-                    AppState.Hosts, is AppState.Connected -> Shell(controller, ui, catalog, current as? AppState.Connected, monitorEnabled, notificationsAllowed, onMonitorChange, alerts, sessionRequests, quickReplyProvider, onOpenGitHub, onCopyCode)
+                    AppState.Hosts, is AppState.Connected -> Shell(controller, ui, catalog, current as? AppState.Connected, monitorEnabled, notificationsAllowed, onMonitorChange, alerts, sessionRequests, quickReplyProvider, onOpenGitHub, onCopyCode, push)
                 }
             }
         }
@@ -124,6 +128,7 @@ private fun Shell(
     quickReplyProvider: QuickReplyController? = null,
     onOpenGitHub: (String) -> Unit = {},
     onCopyCode: (String) -> Unit = {},
+    push: PushSettingsUi? = null,
 ) {
     val scope = rememberCoroutineScope()
     val platformUi = rememberPlatformUiActions()
@@ -371,6 +376,10 @@ private fun Shell(
                 if (quickReplyProvider != null) {
                     LaunchedEffect(quickReplyProvider) { quickReplyProvider.refreshStatus() }
                 }
+                val pushIds by (push?.coordinator?.installIds ?: remember { MutableStateFlow(emptyMap()) }).collectAsStateWithLifecycle()
+                val pushStatus by (push?.coordinator?.status ?: remember { MutableStateFlow(emptyMap()) }).collectAsStateWithLifecycle()
+                val pushOffered by (connected?.session?.pushOffered ?: remember { MutableStateFlow(false) }).collectAsStateWithLifecycle()
+                val pushHostId = connected?.host?.id
                 SettingsScreen(
                     onBack = { page = Page.MAIN },
                     signedIn = controller.isSignedIn,
@@ -436,6 +445,24 @@ private fun Shell(
                     githubBuild = BuildConfig.GITHUB_BUILD,
                     onPurchasePro = controller::purchasePro,
                     onRestorePro = controller::restorePro,
+                    pushToggle = push?.let {
+                        PushToggle.view(
+                            connected = pushHostId != null,
+                            on = pushHostId != null && pushHostId in pushIds,
+                            hostOffers = pushOffered,
+                            notificationsAllowed = notificationsAllowed,
+                            proUnlocked = proUnlocked,
+                            pushServiceAvailable = it.pushServiceAvailable(),
+                            status = pushHostId?.let { id -> pushStatus[id] },
+                        )
+                    },
+                    onPushChange = { on ->
+                        if (push != null && pushHostId != null) push.onChange(pushHostId, on) { saved -> if (!saved) platformUi.showToast("Could not save the setting") }
+                    },
+                    onCopyText = { text ->
+                        platformUi.copyToClipboard("Push relay setting", text)
+                        platformUi.showToast("Copied")
+                    },
                     onDebugProChange = if (platformUi.isDebuggable) {
                         { on -> scope.launch { controller.setProUnlocked(on) } }
                     } else null,

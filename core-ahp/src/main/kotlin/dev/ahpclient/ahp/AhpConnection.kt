@@ -62,6 +62,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import dev.ahpclient.platform.base64MimeDecode
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -96,7 +98,15 @@ sealed interface ServerNotification {
 
     /** A windowed channel the host broke the rules on. It has been unsubscribed; the connection and other channels carry on. */
     data class ChannelBroken(val channel: String, val cause: Throwable) : ServerNotification
+
+    /**
+     * One of this person's push devices was added, changed or removed on the host (`x-ahpd-push/added|changed|removed` on
+     * [PushProtocol.DEVICES_CHANNEL]). Only the id is kept: the record a host sends back holds no endpoint or keys.
+     */
+    data class PushDevice(val change: PushDeviceChange, val id: String) : ServerNotification
 }
+
+enum class PushDeviceChange { ADDED, CHANGED, REMOVED }
 
 /** How a chat subscription came back: with its snapshot, as ordinary delivery, or windowed, its snapshot to follow as [ServerNotification.ChannelSnapshot]. */
 sealed interface ChatSubscription {
@@ -177,6 +187,9 @@ class AhpConnection(
 
     /** Whether this connection's tier lets it create and remove sessions and chats. */
     val canManage: Boolean get() = policy.canManage
+
+    /** What this connection may register for push, or null when Notifications were off for the host when it was made. */
+    val pushGrant: PushGrant? get() = policy.push
 
     init {
         scope.launch { readLoop() }
@@ -288,6 +301,64 @@ class AhpConnection(
             ResourceReadParams(channel = ROOT_CHANNEL, uri = uri, encoding = ContentEncoding.UTF8),
             ResourceReadResult.serializer(),
         )
+
+    /**
+     * The host's VAPID public key (base64url), read from [PushProtocol.VAPID_URI]. Refused by the policy, before anything is sent, unless
+     * Notifications are on for this host. @throws AhpException.Protocol when the record is not `{ "publicKey": "<base64url>" }`.
+     */
+    suspend fun readPushVapidKey(): String {
+        val result = resourceRead(PushProtocol.VAPID_URI)
+        val text = when (result.encoding) {
+            ContentEncoding.UTF8 -> result.data
+            ContentEncoding.BASE64 -> base64MimeDecode(result.data)?.decodeToString() ?: throw AhpException.Protocol("push://vapid is not base64")
+        }
+        val key = try {
+            ((json.parseToJsonElement(text) as? JsonObject)?.get("publicKey") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        } catch (_: SerializationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        if (key == null || key.isEmpty() || key.length > 128 || !key.all { it.isLetterOrDigit() || it == '-' || it == '_' }) {
+            throw AhpException.Protocol("push://vapid does not hold a public key")
+        }
+        return key
+    }
+
+    /**
+     * Subscribes to [PushProtocol.DEVICES_CHANNEL] and answers the ids of this person's registered devices. Read by hand, as
+     * [subscribeTerminal] is: the library has no type for a plugin's records channel. The reply is `{ records: [{ id, record }] }`, at the
+     * top or inside a snapshot's `state`. Later changes arrive as [ServerNotification.PushDevice]. Refused unless Notifications are on.
+     */
+    suspend fun subscribePushDevices(): Set<String> {
+        val result = requestRaw("subscribe", buildJsonObject { put("channel", PushProtocol.DEVICES_CHANNEL) }) as? JsonObject
+            ?: throw AhpException.Protocol("'subscribe' to the push devices channel answered no object")
+        val snapshot = result["snapshot"] as? JsonObject
+        val records = (result["records"] ?: (snapshot?.get("state") as? JsonObject)?.get("records") ?: snapshot?.get("records")) as? JsonArray
+            ?: throw AhpException.Protocol("'subscribe' to the push devices channel answered no records")
+        return records.mapNotNull { entry -> ((entry as? JsonObject)?.get("id") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull }.toSet()
+    }
+
+    /**
+     * Registers this install's device on the host (`x-ahpd/push/put`), replacing what [id] held: unconditional and idempotent, with no
+     * `ifMatch` (no etag exists on put or subscribe). [record] must be exactly what [CapabilityPolicy.checkParams] admits for this
+     * connection's grant, or nothing is sent.
+     */
+    suspend fun pushPut(id: String, record: JsonObject) {
+        requestRaw(PushProtocol.PUT, buildJsonObject {
+            put("channel", ROOT_CHANNEL)
+            put("id", id)
+            put("record", record)
+        })
+    }
+
+    /** Takes this install's device [id] out on the host (`x-ahpd/push/remove`). Only the grant's own id is ever admitted. */
+    suspend fun pushRemove(id: String) {
+        requestRaw(PushProtocol.REMOVE, buildJsonObject {
+            put("channel", ROOT_CHANNEL)
+            put("id", id)
+        })
+    }
 
     /** Kept for relays that drop WebSocket-level pings: an application-level ping over the root channel. */
     suspend fun ping() {
@@ -466,6 +537,8 @@ class AhpConnection(
         windowOffer: Pair<String, ReceiveLimits>? = null,
     ): JsonElement {
         policy.check(method)
+        // The params too, for the methods whose params matter (push registration, `push:` reads): before any bytes leave the device.
+        policy.checkParams(method, params)
         closedBy.get()?.let { throw it }
         val id = nextId.getAndIncrement()
         val response = CompletableDeferred<JsonElement>()
@@ -655,6 +728,7 @@ class AhpConnection(
             enqueue(ServerNotification.Named(method, params))
             return
         }
+        if (handlePushDeviceAction(params)) return
         try {
             val envelope = json.decodeFromJsonElement(ActionEnvelope.serializer(), HostQuirks.action(params))
             // The resume point moves only once the action is queued: if the buffer is full the action is lost, and the resume must ask for it again.
@@ -666,6 +740,28 @@ class AhpConnection(
         } catch (e: IllegalArgumentException) {
             enqueue(ServerNotification.Undecodable(method, e))
         }
+    }
+
+    /**
+     * The push devices channel's own actions (`x-ahpd-push/added|changed|removed`), which the library has no type for: read by hand into
+     * [ServerNotification.PushDevice], so they are neither applied as state nor counted as undecodable. One that does not hold an id is
+     * dropped. Like every action the host emits, a numbered one moves the resume point. @return false when [params] are not one of them.
+     */
+    private fun handlePushDeviceAction(params: JsonObject): Boolean {
+        val action = params["action"] as? JsonObject ?: return false
+        val type = (action["type"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return false
+        if (!type.startsWith(PushProtocol.DEVICES_ACTION_PREFIX)) return false
+        val change = when (type.removePrefix(PushProtocol.DEVICES_ACTION_PREFIX)) {
+            "added" -> PushDeviceChange.ADDED
+            "changed" -> PushDeviceChange.CHANGED
+            "removed" -> PushDeviceChange.REMOVED
+            else -> null
+        }
+        val id = (action["id"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        if (change != null && id != null) enqueue(ServerNotification.PushDevice(change, id))
+        val seq = (params["serverSeq"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
+        if (seq != null && params["rejectionReason"] == null && seq > lastServerSeq) lastServerSeq = seq
+        return true
     }
 
     private fun handleResponse(id: Long, frame: JsonObject) {

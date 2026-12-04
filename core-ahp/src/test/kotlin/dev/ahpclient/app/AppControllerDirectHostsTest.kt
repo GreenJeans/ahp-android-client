@@ -151,6 +151,46 @@ class AppControllerDirectHostsTest {
     }
 
     @Test
+    fun `a tapped push on a cold start connects to the host whose key opened it and opens the session it lists`() = runTest {
+        withRig(saved = listOf(laptop, other)) {
+            controller.start()
+            controller.openFromPush(other.id, "ahp-session:/00000000-0000-4000-8000-000000000001")
+            val open = controller.state.first { (it as? AppState.Connected)?.open != null } as AppState.Connected
+            assertEquals(other.id, open.host.id)
+            assertEquals("ahp-session:/00000000-0000-4000-8000-000000000001", open.open?.uri)
+        }
+    }
+
+    @Test
+    fun `a tapped push naming a session that host does not list shows that host's inbox`() = runTest {
+        withRig(saved = listOf(laptop, other)) {
+            controller.start()
+            awaitHosts()
+            controller.connect(laptop)
+            controller.openFromPush(other.id, "ahp-session:/not-listed")
+            val connected = controller.state.first { it is AppState.Connected && it.host.id == other.id } as AppState.Connected
+            connected.session.connection.first { it == ConnState.Online }
+            connected.session.root.stale.first { !it }
+            runCurrent()
+            val after = assertIs<AppState.Connected>(state)
+            assertEquals(other.id, after.host.id)
+            assertNull(after.open)
+        }
+    }
+
+    @Test
+    fun `a tapped push for a host this app does not know is ignored`() = runTest {
+        withRig(saved = listOf(laptop)) {
+            controller.start()
+            awaitHosts()
+            controller.openFromPush("direct:removed-since", "ahp-session:/00000000-0000-4000-8000-000000000001")
+            runCurrent()
+            assertIs<AppState.Hosts>(state)
+            assertTrue(connectors.isEmpty())
+        }
+    }
+
+    @Test
     fun `with nothing added and no sign in the sign in screen is shown, with the way to skip it`() = runTest {
         withRig {
             controller.start()
