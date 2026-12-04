@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,6 +40,9 @@ class PushCoordinatorTest {
     private var pro = true
     private var lastOffCalls = 0
 
+    /** The phone's push token; deleting it (as FCM does) makes the next read a fresh one. */
+    private var fcmToken = "fcm-token"
+
     private class Rig(val connector: ScriptedConnector, val session: HostSession, val coordinator: PushCoordinator) {
         fun pushFrames(): List<String> = connector.sockets.flatMap { socket ->
             socket.sent.mapNotNull { frame ->
@@ -59,7 +63,7 @@ class PushCoordinatorTest {
         lateinit var coordinator: PushCoordinator
         val connector = ScriptedConnector(*scripts, policyFor = { CapabilityPolicy.READ.withPush(coordinator.grantFor(hostId)) })
         val session = HostSession(connector, backgroundScope, info, Backoff(), "client-1")
-        coordinator = PushCoordinator(installs, PushRegistrar(keyring, relay, { "fcm-token" }), "android", { pro }, backgroundScope, isDirect = { it.startsWith("direct:") }, onLastOff = { lastOffCalls++ })
+        coordinator = PushCoordinator(installs, PushRegistrar(keyring, relay, { fcmToken }), "android", { pro }, backgroundScope, isDirect = { it.startsWith("direct:") }, onLastOff = { lastOffCalls++; fcmToken = "fcm-token-$lastOffCalls" })
         coordinator.attach(MutableStateFlow(listOf(ConnectedHost(HostRef.Direct(DirectHost(hostId, "Desk", "ws://desk:9187")), session))))
         return Rig(connector, session, coordinator)
     }
@@ -185,7 +189,7 @@ class PushCoordinatorTest {
     }
 
     @Test
-    fun `the push token is deleted when the last host's Notifications go off, and not before or on Pro lapsing`() = runTest {
+    fun `the push token is deleted when Pro lapses with a host on, and when the last host's Notifications go off, not before`() = runTest {
         val rig = rig(script(), script(), script())
         installs.save(hostId, "kept-install-id")
         installs.save("direct:h2", "second-install")
@@ -196,19 +200,22 @@ class PushCoordinatorTest {
         withTimeout(60_000) { rig.coordinator.status.first { it[hostId] == PushStatus.Registered } }
         val live = listOf(ConnectedHost(HostRef.Direct(DirectHost(hostId, "Desk", "ws://desk:9187")), rig.session))
         rig.coordinator.proLapsed(live)
+        pro = false
         rig.coordinator.afterProLapsed(live)
-        assertEquals(0, lastOffCalls, "Pro lapsing keeps the consent, and so the token")
+        assertEquals(1, lastOffCalls, "Pro lapsing keeps the consents but stops delivery at the token")
+        assertTrue(rig.coordinator.isOn(hostId))
         pro = true
         rig.coordinator.setEnabled("direct:h2", false, null)
-        assertEquals(0, lastOffCalls, "another host still has Notifications on")
+        assertEquals(1, lastOffCalls, "another host still has Notifications on")
         rig.coordinator.signedOut(emptyList())
-        assertEquals(0, lastOffCalls, "a direct host still has Notifications on")
+        assertEquals(1, lastOffCalls, "a direct host still has Notifications on")
         rig.coordinator.hostRemoved(hostId, null)
-        assertEquals(1, lastOffCalls)
-        // Nothing left on: a further turn-off of a host that was not on does not delete again.
+        assertEquals(2, lastOffCalls)
+        // Nothing left on: a further turn-off of a host that was not on does not delete again, nor does Pro lapsing with none on.
         rig.coordinator.setEnabled(hostId, false, null)
         rig.coordinator.signedOut(emptyList())
-        assertEquals(1, lastOffCalls)
+        rig.coordinator.afterProLapsed(emptyList())
+        assertEquals(2, lastOffCalls)
         rig.session.stop()
     }
 
@@ -239,6 +246,35 @@ class PushCoordinatorTest {
         relay.gate!!.complete(Unit)
         settle()
         assertEquals(PushStatus.Working, rig.coordinator.status.value[hostId])
+        rig.session.stop()
+    }
+
+    @Test
+    fun `after a lapse deleted the token, Pro returning puts a fresh token's endpoint on the host`() = runTest {
+        val rig = rig(script(), script(), script())
+        installs.save(hostId, "kept-install-id")
+        rig.coordinator.load()
+        rig.session.start()
+        rig.online(1)
+        withTimeout(60_000) { rig.coordinator.status.first { it[hostId] == PushStatus.Registered } }
+        val live = listOf(ConnectedHost(HostRef.Direct(DirectHost(hostId, "Desk", "ws://desk:9187")), rig.session))
+        rig.coordinator.proLapsed(live)
+        pro = false
+        rig.coordinator.afterProLapsed(live)
+        assertEquals(1, lastOffCalls)
+        assertEquals(listOf("kept-install-id"), host.removes)
+        rig.online(2)
+        settle()
+        pro = true
+        rig.coordinator.proRestored(live)
+        rig.online(3)
+        withTimeout(60_000) { rig.coordinator.status.first { it[hostId] == PushStatus.Registered } }
+        settle()
+        // The relay was asked again with the fresh token, and the host was put that new endpoint.
+        assertEquals(listOf("fcm-token", "fcm-token-1"), relay.calls.map { it.second })
+        assertEquals(2, host.puts.size)
+        assertEquals("${dev.ahpclient.ahp.PushProtocol.RELAY_ORIGIN}/e/endpoint-2", host.puts.last()["record"]!!.jsonObject["endpoint"]!!.jsonPrimitive.content)
+        assertEquals("kept-install-id", host.puts.last()["id"]!!.jsonPrimitive.content)
         rig.session.stop()
     }
 }

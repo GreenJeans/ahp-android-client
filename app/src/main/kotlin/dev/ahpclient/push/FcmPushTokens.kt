@@ -38,7 +38,7 @@ class FcmPushTokens(private val context: Context) : PushTokens {
     }
 
     /**
-     * Deletes this phone's FCM token, for when no host has Notifications on any more: the relay's endpoint for it then dies at FCM, so a host
+     * Deletes this phone's FCM token, for when no host has Notifications on any more, or Pro lapsed: the relay's endpoint for it then dies at FCM, so a host
      * that still holds a registration (it was offline when it was taken back) reaches nothing. A later turn-on makes a new token. Best effort.
      */
     suspend fun deleteToken() {

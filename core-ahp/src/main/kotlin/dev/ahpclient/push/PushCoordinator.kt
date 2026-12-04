@@ -66,11 +66,14 @@ class PushCoordinator(
     /** How long a best-effort removal may hold up a sign-out or a host's removal. */
     private val removeTimeoutMs: Long = 3_000,
     /**
-     * Runs when the last host with Notifications on is turned off, forgotten or signed out of: on Android it deletes the FCM token, so a
-     * registration a host still holds (it was offline when it was taken back) reaches a dead token rather than this phone. Not on Pro
-     * lapsing: the consent is kept there. Best effort; a failure is ignored.
+     * Stops delivery to this phone: on Android it deletes the FCM token, so a registration a host still holds (it was offline when it was
+     * taken back, or Pro lapsed while it was offline and `remove` could no longer be sent) reaches a dead token rather than this phone. Runs
+     * when the last host with Notifications on is turned off, forgotten or signed out of, and when Pro lapses with any host on (the consents
+     * are kept; delivery stops; Pro returning registers a fresh token). Best effort within [tokenDeleteTimeoutMs]; a failure is ignored.
      */
     private val onLastOff: suspend () -> Unit = {},
+    /** How long [onLastOff] may take: the FCM token deletion's own limit, not [removeTimeoutMs]. */
+    private val tokenDeleteTimeoutMs: Long = 15_000,
 ) : HostPushHooks {
     private val _installIds = MutableStateFlow<Map<String, String>>(emptyMap())
 
@@ -184,6 +187,8 @@ class PushCoordinator(
     }
 
     override suspend fun afterProLapsed(live: List<ConnectedHost>) {
+        // A host offline now cannot be sent `remove` once the grant is gone, so delivery is stopped at the token instead.
+        if (_installIds.value.isNotEmpty()) stopDelivery()
         // Only now that Pro is off does a new connection come without the grant.
         live.filter { it.session.push.grant != null }.forEach { it.session.restart() }
     }
@@ -214,11 +219,14 @@ class PushCoordinator(
         if (wasOn) lastOffIfNone()
     }
 
-    /** Called right after one host's Notifications went off: when that was the last one on, [onLastOff] runs. */
+    /** Called right after one host's Notifications went off: when that was the last one on, delivery stops. */
     private suspend fun lastOffIfNone() {
-        if (_installIds.value.isNotEmpty()) return
+        if (_installIds.value.isEmpty()) stopDelivery()
+    }
+
+    private suspend fun stopDelivery() {
         try {
-            withTimeoutOrNull(removeTimeoutMs) { onLastOff() }
+            withTimeoutOrNull(tokenDeleteTimeoutMs) { onLastOff() }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
