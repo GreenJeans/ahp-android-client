@@ -18,6 +18,10 @@ import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
 import dev.ahpclient.monitor.EXTRA_OPEN_INBOX
 import dev.ahpclient.monitor.EXTRA_SESSION_URI
+import dev.ahpclient.monitor.EXTRA_PUSH_HOST_ID
+import dev.ahpclient.monitor.EXTRA_PUSH_SECRET
+import dev.ahpclient.ui.PushSettingsUi
+import java.security.MessageDigest
 import dev.ahpclient.app.MonitorToggle
 import dev.ahpclient.state.FinishedWatch
 import dev.ahpclient.ui.FinishedAlertsUi
@@ -79,6 +83,11 @@ class MainActivity : FragmentActivity() {
                 alerts = FinishedAlertsUi(finishedWatch, monitorEnabled, container::setWatchAll, container::setWatched),
                 sessionRequests = sessionRequests,
                 quickReplyProvider = container.quickReplyProvider,
+                push = PushSettingsUi(
+                    coordinator = container.push,
+                    pushServiceAvailable = container.pushTokens::available,
+                    onChange = { hostId, on, done -> container.setPush(hostId, on, done) },
+                ),
             )
         }
     }
@@ -130,6 +139,21 @@ class MainActivity : FragmentActivity() {
         if (intent?.getBooleanExtra(EXTRA_OPEN_INBOX, false) == true) {
             intent.removeExtra(EXTRA_OPEN_INBOX)
             container.controller.closeSession()
+            return
+        }
+        // A push notification names the host whose key opened it: that host is connected to if it is not (on a cold start nothing is), and
+        // the session opened only if that host lists it, else its inbox. Only this app's own notification carries the secret.
+        val pushHost = intent?.getStringExtra(EXTRA_PUSH_HOST_ID)
+        if (pushHost != null) {
+            val secret = intent.getStringExtra(EXTRA_PUSH_SECRET)
+            val uri = intent.getStringExtra(EXTRA_SESSION_URI)
+            intent.removeExtra(EXTRA_PUSH_HOST_ID)
+            intent.removeExtra(EXTRA_PUSH_SECRET)
+            intent.removeExtra(EXTRA_SESSION_URI)
+            if (secret != null && MessageDigest.isEqual(secret.toByteArray(), container.pushIntentSecret.toByteArray())) {
+                container.controller.openFromPush(pushHost, uri)
+                if (uri != null) sessionRequests++
+            }
             return
         }
         val uri = intent?.getStringExtra(EXTRA_SESSION_URI) ?: return

@@ -23,6 +23,15 @@ import dev.ahpclient.state.QuestionTarget
 /** The extra that carries the session a notification points at. The app only opens it if the host lists that session. */
 const val EXTRA_SESSION_URI = "dev.ahpclient.extra.SESSION_URI"
 
+/**
+ * The extra a push notification adds beside [EXTRA_SESSION_URI]: the host whose key opened the message. The app connects to that host if it
+ * is not, and opens the session only if that host lists it; with no session (or one it does not list) it shows that host's inbox.
+ */
+const val EXTRA_PUSH_HOST_ID = "dev.ahpclient.extra.PUSH_HOST_ID"
+
+/** Carried with [EXTRA_PUSH_HOST_ID]: this install's own secret, so only this app's own push notification can ask for a host to be connected to. */
+const val EXTRA_PUSH_SECRET = "dev.ahpclient.extra.PUSH_SECRET"
+
 /** The extra that asks the activity to return to the inbox rather than staying on an open session. */
 const val EXTRA_OPEN_INBOX = "dev.ahpclient.extra.OPEN_INBOX"
 
@@ -275,7 +284,8 @@ class NotificationInputNeededSink(
                     .build(),
             )
 
-    private companion object {
+    // Internal so a push for the same session posts under the same tag and id, and the two replace each other.
+    internal companion object {
         const val NOTIFICATION_ID = 1
     }
 }
@@ -323,7 +333,7 @@ class NotificationFinishedSink(private val context: Context) : FinishedSink {
         manager.cancel(resource, NOTIFICATION_ID)
     }
 
-    private companion object {
+    internal companion object {
         /** Not the id of the "needs input" notification of the same session, so the two live side by side. */
         const val NOTIFICATION_ID = 2
         const val MAX_TITLE = 120

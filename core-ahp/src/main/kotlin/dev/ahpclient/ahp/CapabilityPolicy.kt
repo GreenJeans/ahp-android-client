@@ -47,6 +47,12 @@ class ProtocolVersionDeniedException(actionType: String?, val negotiated: String
  * root-config write, which is host-wide by design and gated behind a host-wide confirmation in the UI. See
  * `docs/spec.md` for the table that mirrors this one.
  *
+ * Notifications (push) are not a tier but a separate, per-host consent, folded into whichever tier with [withPush]: it adds the two `@ahpd/push`
+ * methods [PushProtocol.PUT] and [PushProtocol.REMOVE], held by [checkParams] to this install's own id on that host, a `webpush` record for this
+ * platform at the shipped relay ([PushProtocol.RELAY_ORIGIN]) and nothing else; it also lets [checkParams] admit the one `push:` address this
+ * app reads ([PushProtocol.VAPID_URI]) and a subscription to the caller's own devices ([PushProtocol.DEVICES_CHANNEL]). Without the consent no
+ * push method, `push:` read or push-channel subscription leaves the device.
+ *
  * Never allowed in any tier without a new decision: `authenticate`, `resource*` methods other than `resourceRead`,
  * `terminal/input` (and the other terminal actions and commands), `session/activeClientSet`, creating or removing an
  * automation, and any action type or method not listed above (including `session/workingDirectoryReplaced`): an unlisted
@@ -56,7 +62,80 @@ class CapabilityPolicy private constructor(
     val name: String,
     private val methods: Set<String>,
     private val actionTypes: Set<String>,
+    /** What this connection may register for push, or null when Notifications are off for the host (the default). */
+    val push: PushGrant? = null,
 ) {
+    /**
+     * This tier plus the Notifications consent for one host: the push methods, held to [grant] by [checkParams]. A null [grant] (the consent is
+     * off, or Pro has lapsed) leaves the tier exactly as it was.
+     */
+    fun withPush(grant: PushGrant?): CapabilityPolicy =
+        if (grant == null) this else CapabilityPolicy(name = name, methods = methods + PUSH_METHODS, actionTypes = actionTypes, push = grant)
+
+    /**
+     * Looks inside a plain method's params, for the methods whose params matter: parallel to [checkContent] for actions. The push methods must
+     * name this install's own id and a record this app would write (see [PushGrant]); `resourceRead` may name a `push:` address only when it
+     * is [PushProtocol.VAPID_URI] and Notifications are on; `subscribe` may name the push devices channel only when they are on. Every other
+     * method passes: its params carry only ids and text the host checks itself, and its name was already checked by [check].
+     *
+     * @throws CapabilityDeniedException when [params] are not an exact match for what this app may send.
+     */
+    fun checkParams(method: String, params: JsonObject) {
+        when (method) {
+            PushProtocol.PUT -> checkPushPut(params)
+            PushProtocol.REMOVE -> checkPushRemove(params)
+            RESOURCE_READ -> {
+                val uri = (params["uri"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return
+                if (!isPushUri(uri)) return
+                if (push == null || uri != PushProtocol.VAPID_URI) throw CapabilityDeniedException(method, null, "Capability denied: '$method' of a push: address other than ${PushProtocol.VAPID_URI}, or with Notifications off")
+            }
+            SUBSCRIBE -> {
+                val channel = (params["channel"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull ?: return
+                if (!channel.trimStart().lowercase().startsWith("x-ahpd-push:")) return
+                if (push == null || channel != PushProtocol.DEVICES_CHANNEL) throw CapabilityDeniedException(method, null, "Capability denied: '$method' to the push devices channel with Notifications off")
+            }
+        }
+    }
+
+    private fun checkPushPut(params: JsonObject) {
+        val grant = push ?: throw CapabilityDeniedException(PushProtocol.PUT, null)
+        val denied = CapabilityDeniedException(PushProtocol.PUT, null, "Capability denied: '${PushProtocol.PUT}' params are not this install's own webpush registration")
+        if (params.keys.any { it !in PUT_KEYS }) throw denied
+        checkRootChannel(params, denied)
+        if (stringOf(params["id"]) != grant.installId) throw denied
+        params["createOnly"]?.let { flag ->
+            if (flag !is JsonPrimitive || flag.isString || flag.booleanOrNull == null) throw denied
+        }
+        val record = params["record"] as? JsonObject ?: throw denied
+        if (record.keys.any { it !in RECORD_KEYS }) throw denied
+        if (stringOf(record["transport"]) != PushProtocol.TRANSPORT_WEBPUSH) throw denied
+        if (stringOf(record["platform"]) != grant.platform) throw denied
+        val endpoint = stringOf(record["endpoint"]) ?: throw denied
+        if (!isAtRelay(endpoint, grant.relayOrigin)) throw denied
+        val keys = record["keys"] as? JsonObject ?: throw denied
+        if (keys.keys != setOf("p256dh", "auth")) throw denied
+        val p256dh = stringOf(keys["p256dh"]) ?: throw denied
+        val auth = stringOf(keys["auth"]) ?: throw denied
+        // A P-256 uncompressed point is 65 octets (87 base64url characters, unpadded); the auth secret is 16 octets (22).
+        if (!BASE64URL.matches(p256dh) || p256dh.length != 87 || !p256dh.startsWith("B")) throw denied
+        if (!BASE64URL.matches(auth) || auth.length != 22) throw denied
+        record["lang"]?.let { lang -> if (stringOf(lang)?.let(LANG::matches) != true) throw denied }
+        record["audience"]?.let { audience -> if (stringOf(audience) !in PushProtocol.AUDIENCES) throw denied }
+    }
+
+    private fun checkPushRemove(params: JsonObject) {
+        val grant = push ?: throw CapabilityDeniedException(PushProtocol.REMOVE, null)
+        val denied = CapabilityDeniedException(PushProtocol.REMOVE, null, "Capability denied: '${PushProtocol.REMOVE}' may take out only this install's own device")
+        if (params.keys.any { it !in REMOVE_KEYS }) throw denied
+        checkRootChannel(params, denied)
+        if (stringOf(params["id"]) != grant.installId) throw denied
+    }
+
+    /** `channel` is optional on a plugin method; when given it is the root, which is what `@ahpd/push` answers on. */
+    private fun checkRootChannel(params: JsonObject, denied: CapabilityDeniedException) {
+        val channel = params["channel"] ?: return
+        if (stringOf(channel) != ROOT_CHANNEL_URI) throw denied
+    }
     /** @throws CapabilityDeniedException when [method] (or, for `dispatchAction`, [actionType]) is not allowed. */
     fun check(method: String, actionType: String? = null) {
         if (method !in methods) throw CapabilityDeniedException(method, actionType)
@@ -118,6 +197,36 @@ class CapabilityPolicy private constructor(
     companion object {
         const val DISPATCH_ACTION = "dispatchAction"
 
+        private const val RESOURCE_READ = "resourceRead"
+        private const val SUBSCRIBE = "subscribe"
+        private const val ROOT_CHANNEL_URI = "ahp-root://"
+
+        /** The push methods [withPush] adds. Never part of any tier on its own. */
+        val PUSH_METHODS = setOf(PushProtocol.PUT, PushProtocol.REMOVE)
+
+        private val PUT_KEYS = setOf("channel", "id", "record", "createOnly")
+        private val REMOVE_KEYS = setOf("channel", "id")
+        private val RECORD_KEYS = setOf("transport", "platform", "endpoint", "keys", "lang", "audience")
+        private val BASE64URL = Regex("^[A-Za-z0-9_-]+$")
+
+        /** A BCP 47 tag as a phone gives one (`en`, `pt-BR`, `zh-Hant-TW`): nothing that could carry anything else. */
+        private val LANG = Regex("^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,4}$")
+
+        private fun stringOf(element: kotlinx.serialization.json.JsonElement?): String? =
+            (element as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+        /** Whether [uri] is in the `push:` scheme, however it is spelled. */
+        private fun isPushUri(uri: String): Boolean = uri.trimStart().lowercase().startsWith("${PushProtocol.SCHEME}:")
+
+        /**
+         * Whether [endpoint] is a URL at exactly [origin]: the origin followed by a path, and nothing that could make a URL parser read another
+         * host (user info, a backslash, whitespace or control characters, a port or a longer host name).
+         */
+        internal fun isAtRelay(endpoint: String, origin: String): Boolean {
+            if (endpoint.length > 2048 || !endpoint.startsWith("$origin/")) return false
+            return endpoint.none { it.isWhitespace() || it.isISOControl() || it == '\\' || it == '@' }
+        }
+
         /** Sets one of a chat's own settings (protocol 1.1.0). Allowed only with the content [checkContent] accepts. */
         const val CHAT_CONFIG_CHANGED = "chat/configChanged"
 
@@ -128,9 +237,11 @@ class CapabilityPolicy private constructor(
         const val ROOT_CONFIG_CHANGED = "root/configChanged"
 
         /**
-         * Connect, observe, page through history, and read the content a changed file points at. `resourceRead` is the only
-         * `resource*` method here: it changes nothing on the host, and the app asks only for content addresses the open
-         * changeset itself lists (see `ChangesetDiffs`). `unsubscribe` is a notification in AHP 1.0 but is still a method name on the wire.
+         * Connect, observe, page through history, and read content the host published. `resourceRead` is the only `resource*` method
+         * here: it changes nothing on the host, and the app asks only for content addresses the host itself named: those a changeset's
+         * files or a chat's resource references list (see `ChangesetDiffs`), and, only with Notifications on, the host's VAPID key at
+         * [PushProtocol.VAPID_URI]; every other `push:` address is refused by [checkParams]. `unsubscribe` is a notification in AHP 1.0 but
+         * is still a method name on the wire.
          */
         // `channel/credit` releases what a windowed chat sent (P9): without it the host stops sending, so reading needs it.
     private val READ_METHODS = setOf("initialize", "reconnect", "ping", "subscribe", "unsubscribe", "channel/credit", "listSessions", "fetchTurns", "resourceRead")

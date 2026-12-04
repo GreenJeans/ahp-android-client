@@ -344,6 +344,7 @@ internal class Probe(private val args: ProbeArgs, private val out: (String) -> U
                     is ServerNotification.Undecodable -> log("warn", "  undecodable ${note.method ?: "frame"}: ${note.cause.javaClass.simpleName}")
                     is ServerNotification.ChannelSnapshot -> log("", "  snapshot ${note.snapshot.resource} (windowed)")
                     is ServerNotification.ChannelBroken -> log("warn", "  windowed channel ${note.channel} given up: ${note.cause.message}")
+                    is ServerNotification.PushDevice -> log("", "  push device ${note.change.name.lowercase()}")
                 }
             }
         }

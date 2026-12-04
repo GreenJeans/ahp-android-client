@@ -11,6 +11,14 @@ import dev.ahpclient.ahp.AhpException
 import dev.ahpclient.ahp.ChatSubscription
 import dev.ahpclient.ahp.ROOT_CHANNEL
 import dev.ahpclient.ahp.ServerNotification
+import dev.ahpclient.ahp.PushGrant
+import dev.ahpclient.ahp.PushProtocol
+import dev.ahpclient.push.PushHostLink
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.serialization.json.JsonObject
 import dev.ahpclient.security.SessionListCache
 import dev.ahpclient.tunnel.DevTunnelsException
 import dev.ahpclient.tunnel.UpgradeRejectedException
@@ -223,6 +231,32 @@ class HostSession(
      * automations. A `reconnect` does not repeat it, so the last answer stands.
      */
     val automations: StateFlow<AutomationCapabilities?> = _automations.asStateFlow()
+
+    private val _pushOffered = MutableStateFlow(false)
+
+    /**
+     * Whether this host's last `initialize` said it can register a phone by Web Push (`@ahpd/push` 0.16+, see [PushProtocol.hostOffersWebPush]).
+     * A `reconnect` does not repeat it, so the last answer stands. False for every host until one says so.
+     */
+    val pushOffered: StateFlow<Boolean> = _pushOffered.asStateFlow()
+
+    private val _pushDeviceChanges = MutableSharedFlow<ServerNotification.PushDevice>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** This person's push devices changing on the host, while this app is subscribed to them (see [PushHostLink.devices]). */
+    val pushDeviceChanges: SharedFlow<ServerNotification.PushDevice> = _pushDeviceChanges.asSharedFlow()
+
+    /**
+     * The push calls, each on the live connection and each checked by its policy first: with Notifications off for this host, every one is
+     * refused with [dev.ahpclient.ahp.CapabilityDeniedException] before anything is sent. @throws IOException when there is no connection.
+     */
+    val push: PushHostLink = object : PushHostLink {
+        override val offersWebPush: Boolean get() = _pushOffered.value
+        override val grant: PushGrant? get() = current?.pushGrant
+        override suspend fun vapidKey(): String = live().readPushVapidKey()
+        override suspend fun devices(): Set<String> = live().subscribePushDevices()
+        override suspend fun put(id: String, record: JsonObject) = live().pushPut(id, record)
+        override suspend fun remove(id: String) = live().pushRemove(id)
+    }
 
     private val _undecodableFrames = MutableStateFlow(0)
 
@@ -824,6 +858,7 @@ class HostSession(
         negotiatedVersion = result.protocolVersion
         _completionTriggers.value = result.completionTriggerCharacters.orEmpty().filter { it.isNotEmpty() }
         _automations.value = result.automations
+        _pushOffered.value = PushProtocol.hostOffersWebPush(result.meta)
         applySnapshots(result.snapshots, ahp)
     }
 
@@ -991,6 +1026,7 @@ class HostSession(
             is ServerNotification.ChannelSnapshot -> current?.let { applySnapshots(listOf(note.snapshot), it) }
             // A windowed chat the host broke the rules on: shown as not loaded, with the way to try again; the rest carries on.
             is ServerNotification.ChannelBroken -> chatFor(note.channel)?.markNotLoaded(interrupted = false)
+            is ServerNotification.PushDevice -> _pushDeviceChanges.tryEmit(note)
         }
     }
 

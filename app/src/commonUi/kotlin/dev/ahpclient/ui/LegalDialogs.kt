@@ -109,10 +109,11 @@ private fun PrivacyCards() {
         )
     } else {
         listOf(
-            "Zero data collection" to "No developer servers, analytics, telemetry, or ads. Session data travels directly between your phone and your hosts.",
-            "Encrypted on device" to "GitHub tokens, direct-host tokens, and the session cache are encrypted with AES-256-GCM in Android Keystore (allowBackup=false).",
-            "Direct connections only" to "Communicates only with GitHub (device sign-in), Microsoft Dev Tunnels (wss://), your direct ahpd hosts, and Google Play Billing.",
-            "Permissions & deletion" to "Biometrics are verified locally by Android. Background monitoring runs only while enabled. Signing out destroys stored keys.",
+            "Zero data collection" to "No analytics, telemetry, or ads. Session data travels directly between your phone and your hosts.",
+            "Encrypted on device" to "GitHub tokens, direct-host tokens, push keys, and the session cache are encrypted with AES-256-GCM in Android Keystore (allowBackup=false).",
+            "Direct connections" to "Communicates with GitHub (device sign-in), Microsoft Dev Tunnels (wss://), your direct ahpd hosts, and Google Play Billing; and, only if you turn on Notifications for a host, Firebase Cloud Messaging and the Hostline push relay.",
+            "Push notifications" to "Off by default. Your host encrypts each notification for this phone; the Hostline relay and Google's FCM forward it and cannot read it. They see only delivery metadata: timing, size, a session hash (Topic), urgency, and your host's public VAPID key.",
+            "Permissions & deletion" to "Biometrics are verified locally by Android. Background monitoring runs only while enabled. Signing out destroys stored keys; removing a host, turning Notifications off or (for VS Code tunnel hosts) signing out destroys the push keys kept for it.",
         )
     }
     InfoCardStack(items, tag = "about_privacy_content")
@@ -125,6 +126,7 @@ private fun LicenseCards() {
         "Kotlin & Kotlinx" to "JetBrains s.r.o. · Apache License 2.0",
         "Android Jetpack & Compose" to "The Android Open Source Project · Apache License 2.0",
         "OkHttp" to "Square, Inc. · Apache License 2.0",
+        "Firebase Cloud Messaging" to "Google LLC · Apache License 2.0",
         "Markdown Renderer" to "Mike Penz · Apache License 2.0",
     )
     Column(modifier = Modifier.testTag("about_licenses_content")) {
