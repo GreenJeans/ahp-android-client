@@ -452,10 +452,11 @@ private fun Shell(
                             connected = pushHostId != null,
                             on = pushHostId != null && pushHostId in pushIds,
                             hostOffers = pushOffered,
-                            notificationsAllowed = notificationsAllowed,
+                            notificationsAllowed = it.notificationsAllowed ?: notificationsAllowed,
                             proUnlocked = proUnlocked,
                             pushServiceAvailable = it.pushServiceAvailable(),
                             status = pushHostId?.let { id -> pushStatus[id] },
+                            words = it.words,
                         )
                     },
                     onPushChange = { on ->

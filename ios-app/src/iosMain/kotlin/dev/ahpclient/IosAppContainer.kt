@@ -35,6 +35,14 @@ import dev.ahpclient.monitor.IosNotificationFinishedSink
 import dev.ahpclient.monitor.IosNotificationInputNeededSink
 import dev.ahpclient.monitor.IosNotificationMonitorProblemSink
 import dev.ahpclient.platform.AtomicBoolean
+import dev.ahpclient.direct.DirectHost
+import dev.ahpclient.push.HttpPushRelay
+import dev.ahpclient.push.IosNotificationPermission
+import dev.ahpclient.push.IosPushKeyring
+import dev.ahpclient.push.IosPushTokens
+import dev.ahpclient.push.PrefsPushInstallStore
+import dev.ahpclient.push.PushCoordinator
+import dev.ahpclient.push.PushRegistrar
 import dev.ahpclient.security.DataStoreBlobStore
 import dev.ahpclient.security.DirectHostVault
 import dev.ahpclient.security.IosApprovalGate
@@ -67,9 +75,14 @@ import kotlinx.coroutines.withContext
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSBundle
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSLocale
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
+import platform.Foundation.preferredLanguages
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.NSUserDomainMask
+import platform.UIKit.UIApplicationDidBecomeActiveNotification
 
 class NSUserDefaultsKeyValueStore(
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
@@ -226,7 +239,8 @@ class IosAppContainer(
             lastHost = PrefsLastHostStore(prefs),
             sessions = HostSessionFactory { tunnel, accessToken ->
                 HostSession(
-                    TunnelHostConnector(devTunnels, gateway, tunnel, accessToken, policy = interaction::policy),
+                    // The tier, plus the Notifications consent of this host when it is on (and Pro is unlocked): see PushCoordinator.
+                    TunnelHostConnector(devTunnels, gateway, tunnel, accessToken, policy = { interaction.policy().withPush(push.grantFor(tunnel.tunnelId)) }),
                     appScope,
                     clientInfo,
                     network = network.state,
@@ -246,7 +260,7 @@ class IosAppContainer(
             directVault = directVault,
             directSessions = DirectSessionFactory { host, token, consent ->
                 HostSession(
-                    DirectHostConnector(directOpener, host, token, policy = consent::policy),
+                    DirectHostConnector(directOpener, host, token, policy = { consent.policy().withPush(push.grantFor(host.id)) }),
                     appScope,
                     clientInfo,
                     network = network.state,
@@ -265,7 +279,78 @@ class IosAppContainer(
             },
             pro = pro,
             billing = billingGateway,
+            pushHooks = push,
         )
+    }
+
+    /**
+     * The shared Keychain group the push keys live in, so the Notification Service Extension can read them: `HostlinePushKeychainGroup` in
+     * Info.plist, expanded at build time to `<team>.com.greenjeans.ahpclient.push`. Null in a build without it (then push is not offered).
+     */
+    private val pushKeychainGroup: String? =
+        (NSBundle.mainBundle.infoDictionary?.get(IosPushKeyring.ACCESS_GROUP_PLIST_KEY) as? String)?.takeIf { it.isNotBlank() && '$' !in it }
+
+    /** Each host's Web Push keys, in the shared push Keychain group (`AfterFirstUnlockThisDeviceOnly`), read by the extension to open a message. */
+    val pushKeyring: IosPushKeyring by lazy { IosPushKeyring(pushKeychainGroup ?: "") }
+
+    /** The phone's APNs token; none is asked for until a host with Notifications on needs it. */
+    val pushTokens: IosPushTokens by lazy { IosPushTokens() }
+
+    /** Whether this build can offer Notifications at all: it names the push Keychain group and APNs registration has not failed. */
+    fun pushServiceAvailable(): Boolean = pushKeychainGroup != null && pushTokens.available()
+
+    /**
+     * Push registration, as on Android: the per-host Notifications consent (off by default; Pro-gated), folded into each connection's policy,
+     * and the registration it leads to on each connection (see [PushCoordinator]). The record says `platform: ios`, `audience: person`.
+     */
+    val push: PushCoordinator by lazy {
+        PushCoordinator(
+            installs = PrefsPushInstallStore(prefs),
+            registrar = PushRegistrar(pushKeyring, HttpPushRelay(http), pushTokens, lang = { NSLocale.preferredLanguages.firstOrNull() as? String }),
+            platform = "ios",
+            entitled = { pro.unlocked.value },
+            scope = appScope,
+            isDirect = { it.startsWith(DirectHost.ID_PREFIX) },
+            // The last host's Notifications off, or Pro lapsing with any on: unregister from APNs, so a registration a host kept while offline
+            // reaches nothing. Pro returning registers again.
+            onLastOff = { pushTokens.delete() },
+        )
+    }
+
+    /** Turns Notifications on or off for [hostId], with its live session if it is connected. Turning on asks for notification permission first. */
+    fun setPush(hostId: String, on: Boolean, done: (Boolean) -> Unit = {}) {
+        fun save() {
+            appScope.launch {
+                val session = controller.connectedHosts.value.firstOrNull { it.host.id == hostId }?.session
+                val saved = push.setEnabled(hostId, on, session)
+                withContext(Dispatchers.Main) { done(saved) }
+            }
+        }
+        if (!on) return save()
+        IosNotificationCategories.requestAuthorizationIfNeeded { granted ->
+            IosNotificationPermission.refresh()
+            // Refused: nothing is turned on, and the switch shows why (notifications are blocked in iOS Settings).
+            if (granted) save() else appScope.launch { withContext(Dispatchers.Main) { done(true) } }
+        }
+    }
+
+    /** APNs gave this phone's token (hex), from `AppDelegate`. A token different from the one this run had is registered on live hosts now. */
+    fun pushTokenReceived(hex: String) {
+        if (pushTokens.received(hex)) appScope.launch { push.tokenChanged(controller.connectedHosts.value) }
+    }
+
+    /** APNs registration failed, from `AppDelegate`. */
+    fun pushTokenFailed() {
+        pushTokens.failed()
+    }
+
+    /**
+     * A push notification was tapped: the host whose key opened it (as the extension wrote it) is connected to if it is not, and the session
+     * opened only if that host lists it, else its inbox. A host the app does not know is ignored (see [AppController.openFromPush]).
+     */
+    fun openFromPush(hostId: String, uri: String?) {
+        start()
+        controller.openFromPush(hostId, uri?.takeIf { it.isNotEmpty() })
     }
 
     val monitor: MonitorCoordinator by lazy {
@@ -335,7 +420,12 @@ class IosAppContainer(
         if (started.compareAndSet(false, true)) {
             IosNotificationCategories.registerCategories()
             controller.start()
+            push.attach(controller.connectedHosts)
             monitor.start()
+            IosNotificationPermission.refresh()
+            NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationDidBecomeActiveNotification, null, NSOperationQueue.mainQueue) { _ ->
+                IosNotificationPermission.refresh()
+            }
             if (!debuggable) {
                 appScope.launch {
                     controller.reconcileProEntitlement()

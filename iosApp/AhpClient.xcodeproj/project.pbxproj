@@ -12,6 +12,11 @@
 		A10000052B00000000000001 /* StoreKitBridgeImpl.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000062B00000000000001 /* StoreKitBridgeImpl.swift */; };
 		A10000072B00000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000082B00000000000001 /* Assets.xcassets */; };
 		A100001B2B00000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A100001C2B00000000000001 /* PrivacyInfo.xcprivacy */; };
+		A10000092B00000000000002 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000012B00000000000002 /* NotificationService.swift */; };
+		A100000A2B00000000000002 /* WebPush.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000022B00000000000002 /* WebPush.swift */; };
+		A100000B2B00000000000002 /* PushKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000032B00000000000002 /* PushKeychain.swift */; };
+		A100000C2B00000000000002 /* PushContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000042B00000000000002 /* PushContent.swift */; };
+		A100000D2B00000000000002 /* HostlinePush.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000082B00000000000002 /* HostlinePush.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -23,10 +28,49 @@
 		A10000092B00000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A100000A2B00000000000001 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		A100001C2B00000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		A10000012B00000000000002 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		A10000022B00000000000002 /* WebPush.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebPush.swift; sourceTree = "<group>"; };
+		A10000032B00000000000002 /* PushKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushKeychain.swift; sourceTree = "<group>"; };
+		A10000042B00000000000002 /* PushContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushContent.swift; sourceTree = "<group>"; };
+		A10000052B00000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000062B00000000000002 /* HostlinePush.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = HostlinePush.entitlements; sourceTree = "<group>"; };
+		A10000072B00000000000002 /* AhpClient.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AhpClient.entitlements; sourceTree = "<group>"; };
+		A10000082B00000000000002 /* HostlinePush.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HostlinePush.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXContainerItemProxy section */
+		A10000142B00000000000002 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000152B00000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A100000F2B00000000000002;
+			remoteInfo = HostlinePush;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A10000132B00000000000002 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A100000D2B00000000000002 /* HostlinePush.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A100000B2B00000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000112B00000000000002 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -41,6 +85,7 @@
 			children = (
 				A100000D2B00000000000001 /* Configuration */,
 				A100000E2B00000000000001 /* AhpClient */,
+				A100000E2B00000000000002 /* HostlinePush */,
 				A100000F2B00000000000001 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -62,6 +107,7 @@
 				A10000082B00000000000001 /* Assets.xcassets */,
 				A10000092B00000000000001 /* Info.plist */,
 				A100001C2B00000000000001 /* PrivacyInfo.xcprivacy */,
+				A10000072B00000000000002 /* AhpClient.entitlements */,
 			);
 			path = AhpClient;
 			sourceTree = "<group>";
@@ -70,8 +116,22 @@
 			isa = PBXGroup;
 			children = (
 				A10000002B00000000000001 /* AHP Client.app */,
+				A10000082B00000000000002 /* HostlinePush.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A100000E2B00000000000002 /* HostlinePush */ = {
+			isa = PBXGroup;
+			children = (
+				A10000012B00000000000002 /* NotificationService.swift */,
+				A10000022B00000000000002 /* WebPush.swift */,
+				A10000032B00000000000002 /* PushKeychain.swift */,
+				A10000042B00000000000002 /* PushContent.swift */,
+				A10000052B00000000000002 /* Info.plist */,
+				A10000062B00000000000002 /* HostlinePush.entitlements */,
+			);
+			path = HostlinePush;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -85,15 +145,34 @@
 				A10000132B00000000000001 /* Sources */,
 				A100000B2B00000000000001 /* Frameworks */,
 				A10000142B00000000000001 /* Resources */,
+				A10000132B00000000000002 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A10000152B00000000000002 /* PBXTargetDependency */,
 			);
 			name = AhpClient;
 			productName = AhpClient;
 			productReference = A10000002B00000000000001 /* AHP Client.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A100000F2B00000000000002 /* HostlinePush */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000182B00000000000002 /* Build configuration list for PBXNativeTarget "HostlinePush" */;
+			buildPhases = (
+				A10000102B00000000000002 /* Sources */,
+				A10000112B00000000000002 /* Frameworks */,
+				A10000122B00000000000002 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = HostlinePush;
+			productName = HostlinePush;
+			productReference = A10000082B00000000000002 /* HostlinePush.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -106,6 +185,9 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					A10000102B00000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					A100000F2B00000000000002 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -124,6 +206,7 @@
 			projectRoot = "";
 			targets = (
 				A10000102B00000000000001 /* AhpClient */,
+				A100000F2B00000000000002 /* HostlinePush */,
 			);
 		};
 /* End PBXProject section */
@@ -135,6 +218,13 @@
 			files = (
 				A10000072B00000000000001 /* Assets.xcassets in Resources */,
 				A100001B2B00000000000001 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000122B00000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -173,7 +263,26 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000102B00000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000092B00000000000002 /* NotificationService.swift in Sources */,
+				A100000A2B00000000000002 /* WebPush.swift in Sources */,
+				A100000B2B00000000000002 /* PushKeychain.swift in Sources */,
+				A100000C2B00000000000002 /* PushContent.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A10000152B00000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A100000F2B00000000000002 /* HostlinePush */;
+			targetProxy = A10000142B00000000000002 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A10000172B00000000000001 /* Debug */ = {
@@ -246,6 +355,7 @@
 			baseConfigurationReference = A100000A2B00000000000001 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = AhpClient/AhpClient.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = "$(CURRENT_PROJECT_VERSION)";
 				DEVELOPMENT_TEAM = "$(DEVELOPMENT_TEAM)";
@@ -280,6 +390,7 @@
 			baseConfigurationReference = A100000A2B00000000000001 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = AhpClient/AhpClient.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = "$(CURRENT_PROJECT_VERSION)";
 				DEVELOPMENT_TEAM = "$(DEVELOPMENT_TEAM)";
@@ -309,6 +420,56 @@
 			};
 			name = Release;
 		};
+		A10000162B00000000000002 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = HostlinePush/HostlinePush.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(CURRENT_PROJECT_VERSION)";
+				DEVELOPMENT_TEAM = "$(DEVELOPMENT_TEAM)";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = HostlinePush/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(MARKETING_VERSION)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).HostlinePush";
+				PRODUCT_NAME = HostlinePush;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A10000172B00000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = HostlinePush/HostlinePush.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(CURRENT_PROJECT_VERSION)";
+				DEVELOPMENT_TEAM = "$(DEVELOPMENT_TEAM)";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = HostlinePush/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(MARKETING_VERSION)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).HostlinePush";
+				PRODUCT_NAME = HostlinePush;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -326,6 +487,15 @@
 			buildConfigurations = (
 				A10000172B00000000000001 /* Debug */,
 				A10000182B00000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000182B00000000000002 /* Build configuration list for PBXNativeTarget "HostlinePush" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000162B00000000000002 /* Debug */,
+				A10000172B00000000000002 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

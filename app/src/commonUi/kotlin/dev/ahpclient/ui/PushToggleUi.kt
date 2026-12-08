@@ -23,13 +23,16 @@ import dev.ahpclient.push.PushToggleView
 
 /**
  * What a platform with push hands the shared screens: the coordinator, whether the phone has a push service, and how to turn Notifications
- * on or off for a host (which may ask for nothing else first: the switch is disabled while notifications are blocked). Null where push is not
- * built yet (iOS, until its own PR), and then no Notifications switch is shown.
+ * on or off for a host (which may ask for nothing else first: the switch is disabled while notifications are blocked), and the words that name the
+ * platform's push service. Null where push is not offered, and then no Notifications switch is shown.
  */
 class PushSettingsUi(
     val coordinator: PushCoordinator,
     val pushServiceAvailable: () -> Boolean,
     val onChange: (hostId: String, on: Boolean, done: (Boolean) -> Unit) -> Unit,
+    val words: dev.ahpclient.push.PushToggle.Words = dev.ahpclient.push.PushToggle.ANDROID,
+    /** Whether notifications are allowed, where the platform reads it for push alone (iOS); null: the screen's own `notificationsAllowed`. */
+    val notificationsAllowed: Boolean? = null,
 )
 
 /**

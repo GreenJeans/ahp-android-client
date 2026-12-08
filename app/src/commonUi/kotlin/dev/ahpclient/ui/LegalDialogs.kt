@@ -102,10 +102,11 @@ private fun OverviewCards() {
 private fun PrivacyCards() {
     val items = if (IS_IOS_PLATFORM) {
         listOf(
-            "Zero data collection" to "No developer servers, analytics, telemetry, or ads. Session data travels directly between your device and your hosts.",
-            "Encrypted on device" to "GitHub tokens, direct-host tokens, AI provider keys, and the session cache are encrypted with a device-only key held in the iOS Keychain and excluded from iCloud backup.",
-            "Direct connections only" to "Communicates only with GitHub (device sign-in), Microsoft Dev Tunnels (wss://), your direct ahpd hosts, the AI provider you choose for quick replies, and the App Store.",
-            "Permissions & deletion" to "Face ID / Touch ID is verified by iOS. Notifications are local and only sent if you allow them. Signing out destroys stored keys.",
+            "Zero data collection" to "No analytics, telemetry, or ads. Session data travels directly between your device and your hosts.",
+            "Encrypted on device" to "GitHub tokens, direct-host tokens, AI provider keys, and the session cache are encrypted with a device-only key held in the iOS Keychain and excluded from iCloud backup. Push keys are device-only Keychain items shared only with Hostline's notification extension.",
+            "Direct connections" to "Communicates with GitHub (device sign-in), Microsoft Dev Tunnels (wss://), your direct ahpd hosts, the AI provider you choose for quick replies, and the App Store; and, only if you turn on Notifications for a host, Apple's push service (APNs) and the Hostline push relay.",
+            "Push notifications" to "Off by default. Your host encrypts each notification for this device; the Hostline relay and Apple's APNs forward it and cannot read it. They see only delivery metadata: timing, size, a session hash (Topic), urgency, and your host's public VAPID key.",
+            "Permissions & deletion" to "Face ID / Touch ID is verified by iOS. Notifications are shown only if you allow them. Signing out destroys stored keys; removing a host, turning Notifications off or (for VS Code tunnel hosts) signing out destroys the push keys kept for it.",
         )
     } else {
         listOf(

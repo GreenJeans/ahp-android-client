@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>aps-environment</key>
+	<string>development</string>
+	<!--
+	The app's own group comes first: it stays the default group, so the vaults' Keychain items (which name no group) are kept where they
+	always were and are never readable by the extension. Only the push keys go into the shared push group, which the extension can read.
+	-->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+		<string>$(AppIdentifierPrefix)com.greenjeans.ahpclient.push</string>
+	</array>
+</dict>
+</plist>

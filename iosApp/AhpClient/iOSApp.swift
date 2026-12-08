@@ -27,6 +27,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return true
     }
 
+    // APNs answered the registration a host with Notifications on asked for (IosPushTokens): the relay takes the token as hex.
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        IosAppContainer.companion.shared.pushTokenReceived(hex: hex)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        IosAppContainer.companion.shared.pushTokenFailed()
+    }
+
     // Show interactive banners even while the app is in the foreground if requested.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
@@ -48,6 +58,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let optionId = userInfo[IosNotificationCategories.shared.KEY_APPROVE_OPTION_ID] as? String
         let actionId = response.actionIdentifier
         let container = IosAppContainer.companion.shared
+
+        // A push the Notification Service Extension opened names the host whose key opened it (and the session, if any): connect to that
+        // host and open the session only if it lists it, else its inbox. Placeholders name nothing and just open the app.
+        if actionId == UNNotificationDefaultActionIdentifier, let pushHost = userInfo["hostlinePushHostId"] as? String, !pushHost.isEmpty {
+            container.openFromPush(hostId: pushHost, uri: userInfo["hostlinePushUri"] as? String)
+            completionHandler()
+            return
+        }
 
         switch actionId {
         case IosNotificationCategories.shared.ACTION_APPROVE:

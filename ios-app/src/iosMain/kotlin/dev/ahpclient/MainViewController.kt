@@ -7,10 +7,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.ComposeUIViewController
+import dev.ahpclient.push.IosNotificationPermission
+import dev.ahpclient.push.PushToggle
 import dev.ahpclient.state.FinishedWatch
 import dev.ahpclient.ui.AppRoot
 import dev.ahpclient.ui.FinishedAlertsUi
 import dev.ahpclient.ui.IosPlatformUiActions
+import dev.ahpclient.ui.PushSettingsUi
 import dev.ahpclient.ui.openInBrowserOnIos
 import platform.UIKit.UIViewController
 
@@ -24,6 +27,7 @@ fun MainViewController(): UIViewController {
         val monitorEnabled by container.monitor.enabled.collectAsState(initial = false)
         val watch by container.monitor.finishedWatch.collectAsState(initial = FinishedWatch())
         var sessionRequests by remember { mutableIntStateOf(0) }
+        val pushAllowed by IosNotificationPermission.allowed.collectAsState()
 
         DisposableEffect(Unit) {
             container.inForeground = true
@@ -58,6 +62,13 @@ fun MainViewController(): UIViewController {
             ),
             sessionRequests = sessionRequests,
             quickReplyProvider = container.quickReplyProvider,
+            push = PushSettingsUi(
+                coordinator = container.push,
+                pushServiceAvailable = container::pushServiceAvailable,
+                onChange = { hostId, on, done -> container.setPush(hostId, on, done) },
+                words = PushToggle.IOS,
+                notificationsAllowed = pushAllowed,
+            ),
         )
     }
 }
