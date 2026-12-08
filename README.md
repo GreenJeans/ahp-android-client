@@ -1,8 +1,21 @@
 # Hostline (ahp-android-client)
 
+[![Release](https://img.shields.io/github/v/release/GreenJeans/ahp-android-client)](https://github.com/GreenJeans/ahp-android-client/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
 Hostline is a native client for VS Code agent sessions on Android and iOS, built on the open
 [Agent Host Protocol](https://github.com/microsoft/agent-host-protocol) (AHP) and the same Dev Tunnel
 that backs **Remote Tunnel Access** (the blue **A** in VS Code) and `vscode.dev/agents`.
+
+Hostline is listed on Microsoft's official
+[Agent Host Protocol implementations page](https://github.com/microsoft/agent-host-protocol)
+as the first mobile client.
+
+<p>
+  <img src="store-assets/app-store/iphone-6.9/01-live-agent-chat.png" width="250" alt="A live agent chat in Hostline">
+  <img src="store-assets/app-store/iphone-6.9/02-tool-approvals.png" width="250" alt="Approving a tool call in Hostline">
+  <img src="store-assets/app-store/iphone-6.9/04-changesets-and-diffs.png" width="250" alt="Reviewing a changeset and its diffs in Hostline">
+</p>
 
 Phases 1 and 2 are a **read-only monitor** with a read-only chat transcript. Phase 3 adds acting for the user (send a message,
 answer a question, approve or deny a tool call, stop the agent), **off by default** and behind an explicit switch. Phase 4 adds
@@ -36,22 +49,13 @@ Besides the VS Code hosts that have Remote Tunnel Access on, the hosts sheet tak
 
 ## Look and feel
 
-Material 3 with the system's dynamic colour (Android 12+; a fixed scheme below that), in the manner of Obtainium: a large app
-bar that collapses as a list scrolls, content held to 720 dp, rounded stacked cards (24 dp outer corners, 6 dp between, a 3 dp gap)
-instead of ruled lists, tonal banners, pill fields and buttons, an extended button for the main action, and a bottom sheet for
-detail. The shared pieces are in `ui/Design.kt` (`ScreenScaffold`, `TileCard`, `connectedShape`, `SectionHeader`, `EmptyState`) and
-`ui/Icons.kt`, which draws the handful of icons used from path data, so the app takes no icons library. Where things are:
+Material 3 with the system's dynamic colour on Android 12+ (a fixed scheme below that). The
+side menu is the home page; a session opens over it with a tab for each chat. A chat reads
+like a messaging app: what you said on the right, each thing the agent wrote across the
+width, and each run of its steps folded to one line that opens. Details live in bottom
+sheets, and the changes a session made sit in the bar, one tap from a line-by-line diff.
 
-| Screen | What is on it |
-|---|---|
-| Main page | The side menu is the home page: with no session open it is open and cannot be closed, over an empty background; with nothing connected it offers Choose a host, and a first start with no last host opens the hosts sheet. A session opens over it and a hamburger in its bar brings the menu back. Back closes the session (the menu opens), then leaves the app (it goes to the background and does not disconnect) |
-| Side menu | The host (its name and connection, a button that opens the hosts sheet), one row of icon buttons under it (Inbox with its count, an Archived toggle, New session only when managing is on, and Settings; each with a spoken name and a tooltip), and the sessions (needs-you first, a summary line, search; each row has a state mark, a short age and its changes, `(+1072, −8)`) |
-| Hosts sheet | A sheet over the side menu, refreshed when it opens: the connected host(s) with Disconnect, every other host as one list to connect or switch to with a tap (tunnel hosts online, hosts added by address, tunnel hosts offline; "last used" and "not encrypted" marked), Add a host by address, Sign in with GitHub when not signed in (which opens a device-code dialog in place when already connected to a direct host), and a Manage hosts link to Settings. A failed tunnel list says so and leaves the hosts added by address |
-| Settings | Hosts (the GitHub sign-in, with Sign out, which asks first, or Sign in with GitHub; it says the sign-in renews itself, since GitHub user tokens last eight hours and the app trades the refresh token for a new pair before one runs out, and saves it first, or names the hour a sign-in that cannot be renewed ends; and the hosts you added by address, each with its address and a remove button that asks first, and Add a host by address; choosing a host is the sheet's), Display (text size with Reset, theme System/Light/Dark, keep the screen on while an agent works), Quick replies (Off / Auto / On demand, with Onboard Gemini Nano via AICore or a BYOK cloud provider: Google Gemini, OpenAI, Anthropic, or OpenAI-compatible custom endpoint with encrypted API key storage and live model discovery), Background (monitoring), Permissions (the two switches), each with the words that say what it does |
-| A session | A bar with the menu button, the title with its state and project, a compact background-work/canvas chip (`</> N`) when background tasks or canvases are active, the changes `(+N, −M)` (a button to the files when there is one set to open), and the session menu; a tab for each chat (the main chat first, a dot on one waiting on you, `(archived)` when archived chats are shown; a chat you have looked at stays subscribed, up to three besides the one on screen, so going back to its tab is instant), the chat, and in the menu: Details, Customizations (with MCP server Start/Stop/Background controls on the manage tier), Show/Hide archived chats, then (only when managing is on) mark session/chat read, rename session, archive session/chat, new chat, remove this chat, remove session |
-| Details | A bottom sheet: what the session is doing, what it waits on, any active background work (with buttons to open its terminal or subagent), any pull requests the host reports (with link confirmation for `github.com` addresses), where it runs (agent, model, project, folder, branch, git status, aggregate token usage and cost, annotations summary, and canvases), and a button to open Customizations. The changes moved to the bar |
-| A chat | As in the Agents panel, Claude and ChatGPT: what you said is a bubble on the right (a screen reader says "You"; synthetic or system prompts flagged hidden by the host are omitted), each thing the agent wrote is a bubble across the width (so one message is told from the next, and a long answer is plain to see), and its work between them is one card per run of steps: folded it reads "Used 4 tools" with the tool names under it, "Working…" with the newest running tool's progress message (or tool name) while one runs, "Waiting on you" (open, and not foldable) while one waits for approval; it opens to the steps, each of which opens in turn (with completed duration and MCP server metadata carried on the model). Notices sit centred between two rules. A turn ends with a line, "Done · 1m 4s", "Stopped" or "Failed", so it is plain when the agent has stopped; while it works, three pulsing dots and a thin bar run, and while it waits for you they stop and say "Waiting for you". Links in the agent's text open only if a phone can use them: https pages (in a Custom Tab, in the phone's default browser; the dialog also has Share, which opens the system share sheet with the address), mailto and tel; paths on the host's disk and other schemes show as plain text. Two fingers resize the text (it is kept in Settings). The message box is one rounded card: the text, then on the left the custom agent (its name, or "Default agent"; it opens a list to change it, and a message keeps the one the chat is on unless you pick another) and the model (the one in use: the one you picked, else the one the last turn or draft used, or the session's model from `SessionExtras.model`; "Default model" only when none is reported) and the buttons on the right, an arrow to send (it queues while the agent works), a square to stop it, and "Steer now" once there is text to steer with. A round arrow brings you back to the latest message |
-| A long chat | The host's snapshot of a chat is asked for with its last 10 turns only, after the connection is up (older turns load by the button or by scrolling). **The host ignores that ask** (live, 2026-10-25: a chat came back whole, 9.8 million characters, in about 13 s), as the protocol allows, so a very long chat cannot be made smaller from the phone. Windowed delivery (P9, protocol 1.1.0) exists for this case and is built and tested against a 1.146 host, but AC-P9.4 (a live chat over 16 MB) is still unchecked. If a chat has not arrived after 30 s (or the connection drops three times while it loads) the chat says so with a "Try again" button instead of reconnecting for ever, the host is told to stop building it, and the rest of the session keeps working. A chat that is taking a while says "This chat is long, so it can take a while." after 6 seconds. The longest chat tried (this one, with screenshots in its history) never arrived: the host did not answer in time, and the connection was closed after 30 s by the keep-alive or, with the keep-alive off, after exactly 100 s by the other end |
+The full screen-by-screen detail is in [`docs/look-and-feel.md`](docs/look-and-feel.md).
 
 ## Build
 
