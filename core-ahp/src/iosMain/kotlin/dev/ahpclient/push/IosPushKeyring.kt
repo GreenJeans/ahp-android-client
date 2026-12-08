@@ -7,17 +7,23 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import platform.CoreFoundation.CFDataRef
-import platform.CoreFoundation.CFDictionaryRef
+import platform.CoreFoundation.CFDictionaryAddValue
+import platform.CoreFoundation.CFDictionaryCreateMutable
+import platform.CoreFoundation.CFMutableDictionaryRef
+import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
+import platform.CoreFoundation.kCFTypeDictionaryValueCallBacks
 import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.CFRetain
 import platform.CoreFoundation.CFTypeRef
 import platform.CoreFoundation.CFTypeRefVar
+import platform.CoreFoundation.kCFBooleanFalse
+import platform.CoreFoundation.kCFBooleanTrue
+import platform.Foundation.NSNumber
 import platform.Foundation.CFBridgingRelease
 import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSData
@@ -85,53 +91,82 @@ class IosPushKeyring(
     }
 
     override suspend fun wipe(hostId: String) = lock.withLock {
-        val status = withDictionary(baseQuery(hostId)) { SecItemDelete(it) }
+        val status = withQuery(hostId) { SecItemDelete(it) }
         if (status != errSecSuccess && status != errSecItemNotFound) throw IOException("Keychain delete failed ($status)")
     }
 
     override suspend fun hostIds(): Set<String> = lock.withLock {
-        val query = baseQuery(null) + mapOf(cf(kSecReturnAttributes) to true, cf(kSecMatchLimit) to cf(kSecMatchLimitAll))
-        val found = copyMatching(query) ?: return@withLock emptySet()
-        val account = cf(kSecAttrAccount)
+        val found = copyMatching(null) { q ->
+            CFDictionaryAddValue(q, kSecReturnAttributes, kCFBooleanTrue)
+            CFDictionaryAddValue(q, kSecMatchLimit, kSecMatchLimitAll)
+        } ?: return@withLock emptySet()
+        val account = CFBridgingRelease(CFRetain(kSecAttrAccount))
         (found as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get(account) as? String }.toSet()
     }
 
     private fun read(hostId: String): PushKeyRecord? {
-        val query = baseQuery(hostId) + mapOf(cf(kSecReturnData) to true, cf(kSecMatchLimit) to cf(kSecMatchLimitOne))
-        val data = copyMatching(query) as? NSData ?: return null
+        val data = copyMatching(hostId) { q ->
+            CFDictionaryAddValue(q, kSecReturnData, kCFBooleanTrue)
+            CFDictionaryAddValue(q, kSecMatchLimit, kSecMatchLimitOne)
+        } as? NSData ?: return null
         return PushKeyRecord.decode(data.toByteArray().decodeToString())
     }
 
     private fun write(hostId: String, record: PushKeyRecord) {
         val value = utf8(record.encode())
-        val update = mapOf<Any?, Any?>(cf(kSecValueData) to value, cf(kSecAttrAccessible) to cf(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly))
-        val updated = update(baseQuery(hostId), update)
+        val updated = update(hostId, value)
         if (updated == errSecSuccess) return
         if (updated != errSecItemNotFound) throw IOException("Keychain update failed ($updated)")
-        val added = withDictionary(baseQuery(hostId) + update) { SecItemAdd(it, null) }
+        val added = withQuery(hostId) { q ->
+            putObject(q, kSecValueData, value)
+            CFDictionaryAddValue(q, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+            SecItemAdd(q, null)
+        }
         if (added == errSecDuplicateItem) {
             // Made by another caller between the two: update it instead.
-            val again = update(baseQuery(hostId), update)
+            val again = update(hostId, value)
             if (again != errSecSuccess) throw IOException("Keychain update failed ($again)")
         } else if (added != errSecSuccess) {
             throw IOException("Keychain add failed ($added)")
         }
     }
 
-    private fun update(query: Map<Any?, Any?>, changes: Map<Any?, Any?>): Int =
-        withDictionary(query) { q -> withDictionary(changes) { c -> SecItemUpdate(q, c) } }
-
-    private fun baseQuery(hostId: String?): Map<Any?, Any?> = buildMap {
-        put(cf(kSecClass), cf(kSecClassGenericPassword))
-        put(cf(kSecAttrService), SERVICE)
-        put(cf(kSecAttrAccessGroup), accessGroup)
-        put(cf(kSecAttrSynchronizable), false)
-        if (hostId != null) put(cf(kSecAttrAccount), hostId)
+    private fun update(hostId: String, value: NSData): Int = withQuery(hostId) { q ->
+        val changes = CFDictionaryCreateMutable(null, 2, kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)
+        try {
+            putObject(changes, kSecValueData, value)
+            CFDictionaryAddValue(changes, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+            SecItemUpdate(q, changes)
+        } finally {
+            CFRelease(changes)
+        }
     }
 
-    private fun copyMatching(query: Map<Any?, Any?>): Any? = memScoped {
+    /**
+     * Runs [block] with this keyring's query (class, service, access group, not synchronizable, and the host when given) as a CFDictionary
+     * built with CF values throughout, as `KeychainSecureBox` does: Kotlin's `true` and numbers bridge to Kotlin's own NSNumber subclasses,
+     * which Security refuses (`errSecParam`).
+     */
+    private inline fun <T> withQuery(hostId: String?, block: (CFMutableDictionaryRef?) -> T): T {
+        val query = CFDictionaryCreateMutable(null, 8, kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)
+        try {
+            CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
+            putObject(query, kSecAttrService, SERVICE)
+            putObject(query, kSecAttrAccessGroup, accessGroup)
+            CFDictionaryAddValue(query, kSecAttrSynchronizable, kCFBooleanFalse)
+            if (hostId != null) putObject(query, kSecAttrAccount, hostId)
+            return block(query)
+        } finally {
+            CFRelease(query)
+        }
+    }
+
+    private fun copyMatching(hostId: String?, extra: (CFMutableDictionaryRef?) -> Unit): Any? = memScoped {
         val result = alloc<CFTypeRefVar>()
-        val status = withDictionary(query) { SecItemCopyMatching(it, result.ptr) }
+        val status = withQuery(hostId) { q ->
+            extra(q)
+            SecItemCopyMatching(q, result.ptr)
+        }
         if (status == errSecItemNotFound) return null
         if (status != errSecSuccess) throw IOException("Keychain read failed ($status)")
         CFBridgingRelease(result.value)
@@ -139,8 +174,14 @@ class IosPushKeyring(
 
     /** A fresh P-256 private key, as its X9.63 export (97 octets). Made in memory only: it is kept in the record, not as a Keychain key. */
     private fun newPrivateKey(): ByteArray {
-        val params = mapOf<Any?, Any?>(cf(kSecAttrKeyType) to cf(kSecAttrKeyTypeECSECPrimeRandom), cf(kSecAttrKeySizeInBits) to 256)
-        val key = withDictionary(params) { SecKeyCreateRandomKey(it, null) } ?: throw IOException("Could not make a push key")
+        val params = CFDictionaryCreateMutable(null, 2, kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)
+        val key = try {
+            CFDictionaryAddValue(params, kSecAttrKeyType, kSecAttrKeyTypeECSECPrimeRandom)
+            putObject(params, kSecAttrKeySizeInBits, NSNumber(int = 256))
+            SecKeyCreateRandomKey(params, null)
+        } finally {
+            CFRelease(params)
+        } ?: throw IOException("Could not make a push key")
         try {
             val exported: CFDataRef = SecKeyCopyExternalRepresentation(key, null) ?: throw IOException("Could not export the push key")
             val data = CFBridgingRelease(exported) as? NSData ?: throw IOException("Could not export the push key")
@@ -165,16 +206,13 @@ class IosPushKeyring(
         /** The Info.plist key holding the shared access group, expanded at build time. */
         const val ACCESS_GROUP_PLIST_KEY = "HostlinePushKeychainGroup"
 
-        /** A Security constant as the string (or object) it stands for, so it can be a key or value of a bridged dictionary. */
-        private fun cf(ref: CFTypeRef?): Any = CFBridgingRelease(CFRetain(ref)) ?: error("null Security constant")
-
-        /** [map] as a CFDictionary for the length of [block] only: retained before, released after. */
-        private inline fun <T> withDictionary(map: Map<Any?, Any?>, block: (CFDictionaryRef?) -> T): T {
-            val retained = CFBridgingRetain(map)
+        /** Adds [value] (a Kotlin/Objective-C object: a String, NSData, NSNumber) to [dict] under the CF key [key]. */
+        private fun putObject(dict: CFMutableDictionaryRef?, key: CFTypeRef?, value: Any) {
+            val ref = CFBridgingRetain(value)
             try {
-                return block(retained?.reinterpret())
+                CFDictionaryAddValue(dict, key, ref)
             } finally {
-                if (retained != null) CFRelease(retained)
+                if (ref != null) CFRelease(ref)
             }
         }
 
