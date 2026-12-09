@@ -27,6 +27,7 @@ The approval and diff views are in the [look and feel doc](docs/look-and-feel.md
 
 ## Install
 
+- **App Store** (iOS, live): [Hostline: AHP Client](https://apps.apple.com/us/app/hostline-ahp-client/id6833331117). Pro is a one-time $4.99 unlock in the app.
 - **Google Play** (closed testing for now): join the [test group](https://groups.google.com/g/ahp-client-testers), then [opt in](https://play.google.com/apps/testing/com.greenjeans.ahpclient) and install from the Play Store. Pro is a one-time $4.99 unlock in the app.
 - **GitHub** (Android, no Play account needed): install with [Obtainium](https://github.com/ImranR98/Obtainium) — Add App, paste `https://github.com/GreenJeans/ahp-android-client` — or download the APK from [Releases](https://github.com/GreenJeans/ahp-android-client/releases). The GitHub build includes Pro free; it is signed with our own key, so it cannot update over a Play install (uninstall first if you switch channels). Details: [`docs/github-distribution.md`](docs/github-distribution.md).
 
