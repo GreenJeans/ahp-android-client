@@ -58,4 +58,22 @@ class PushToggleTest {
         assertEquals("boom", on(PushStatus.Failed("boom")).status)
         assertEquals(PushToggle.NEEDS_PERMISSION, on(null, allowed = false).hint)
     }
+
+    @Test
+    fun `iOS names Apple's push service and iOS Settings, and the on copy keeps the audience and the pause`() {
+        fun view(on: Boolean, allowed: Boolean = true, service: Boolean = true, status: PushStatus? = null) = PushToggle.view(
+            connected = true, on = on, hostOffers = true, notificationsAllowed = allowed, proUnlocked = true, pushServiceAvailable = service,
+            status = status, words = PushToggle.IOS,
+        )
+        assertEquals(PushToggle.NEEDS_PERMISSION_IOS, view(on = false, allowed = false).hint)
+        assertEquals(PushToggle.NO_PUSH_SERVICE_IOS, view(on = false, service = false).hint)
+        assertEquals(PushToggle.NO_PUSH_SERVICE_IOS, view(on = true, status = PushStatus.NoPushService).status)
+        assertEquals(PushToggle.HINT_ON_IOS, view(on = true).hint)
+        assertTrue("APNs" in PushToggle.HINT_ON_IOS)
+        assertTrue("every session of yours on this host" in PushToggle.HINT_ON_IOS)
+        assertTrue("pause until the app next connects" in PushToggle.HINT_ON_IOS)
+        assertFalse("Google" in PushToggle.HINT_ON_IOS || "Android" in PushToggle.NEEDS_PERMISSION_IOS)
+        // Android's words are the default and unchanged.
+        assertEquals(PushToggle.HINT_ON, PushToggle.view(true, true, true, true, true, true, null).hint)
+    }
 }

@@ -32,6 +32,18 @@ object PushToggle {
     const val NOT_ALLOWED = "This host doesn't let you get notifications."
     const val RELAY_NOT_ALLOWED = "This host does not allow Hostline's push relay yet. Ask its operator to add this to @ahpd/push's options:"
 
+    const val HINT_ON_IOS = "On: this host tells this phone when one of your sessions needs you, finishes or fails, even with the app closed. It " +
+        "covers every session of yours on this host. The alert passes through Hostline's push relay and Apple's push service (APNs), encrypted " +
+        "so neither can read it. If this phone's push address changes, alerts pause until the app next connects to this host."
+    const val NEEDS_PERMISSION_IOS = "Notifications are blocked for this app. Allow them in iOS Settings first."
+    const val NO_PUSH_SERVICE_IOS = "This phone could not register with Apple's push service. Turn on \"Monitor in background\" instead."
+
+    /** The words that name the platform: its push service and where its notification setting is. */
+    data class Words(val hintOn: String, val needsPermission: String, val noPushService: String)
+
+    val ANDROID = Words(HINT_ON, NEEDS_PERMISSION, NO_PUSH_SERVICE)
+    val IOS = Words(HINT_ON_IOS, NEEDS_PERMISSION_IOS, NO_PUSH_SERVICE_IOS)
+
     fun view(
         connected: Boolean,
         on: Boolean,
@@ -40,13 +52,14 @@ object PushToggle {
         proUnlocked: Boolean,
         pushServiceAvailable: Boolean,
         status: PushStatus?,
+        words: Words = ANDROID,
     ): PushToggleView {
         val blocked = when {
             !connected -> NEEDS_HOST
             !proUnlocked -> NEEDS_PRO
-            !pushServiceAvailable -> NO_PUSH_SERVICE
+            !pushServiceAvailable -> words.noPushService
             !hostOffers && status != PushStatus.Registered -> NEEDS_NEWER_HOST
-            !notificationsAllowed -> NEEDS_PERMISSION
+            !notificationsAllowed -> words.needsPermission
             else -> null
         }
         if (!on) return PushToggleView(checked = false, enabled = blocked == null, hint = blocked ?: HINT_OFF)
@@ -59,13 +72,13 @@ object PushToggle {
             PushStatus.HostTooOld -> NEEDS_NEWER_HOST
             PushStatus.NotAllowedByHost -> NOT_ALLOWED
             PushStatus.RelayNotAllowed -> RELAY_NOT_ALLOWED
-            PushStatus.NoPushService -> NO_PUSH_SERVICE
+            PushStatus.NoPushService -> words.noPushService
             is PushStatus.Failed -> status.message
         }
         return PushToggleView(
             checked = true,
             enabled = connected,
-            hint = if (!notificationsAllowed) NEEDS_PERMISSION else HINT_ON,
+            hint = if (!notificationsAllowed) words.needsPermission else words.hintOn,
             status = line,
             copyable = if (status == PushStatus.RelayNotAllowed) PushProtocol.RELAY_HOSTS_SNIPPET else null,
         )

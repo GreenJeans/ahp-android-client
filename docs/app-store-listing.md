@@ -125,21 +125,34 @@ Subscriptions*); a first IAP cannot be submitted on its own.
 
 ## 4. App Privacy ("Nutrition Label")
 
-- **Data collection:** *No, we do not collect data from this app.*
-  The developer receives nothing: tokens live in the iOS Keychain, session data goes between the device and
-  the user's own hosts — directly for ahpd hosts, through Microsoft's Dev Tunnels service for tunnel hosts —
-  and purchases go through Apple.
+- **Data collection (from 0.2.4, with iOS push):** *Yes, we collect data from this app* — one type only:
+  - **Identifiers → Device ID**: the APNs device token, sent to the developer's Hostline push relay
+    (`hostline-push-relay.greenjeans.workers.dev`) only when the person turns on **Notifications from this host** for a
+    host, and kept there (with the host's public VAPID key, behind an opaque relay address) to forward that host's
+    notifications. **Used for:** App Functionality. **Linked to the user:** No. **Used for tracking:** No.
+  - Nothing else reaches the developer: tokens live in the iOS Keychain, session data goes between the device and the
+    user's own hosts — directly for ahpd hosts, through Microsoft's Dev Tunnels service for tunnel hosts — and purchases
+    go through Apple. Notification text is end-to-end encrypted by the host for the device (RFC 8291); the relay and APNs
+    forward it and cannot read it, and the notification extension decrypts it on the device.
+  - Change the App Privacy answers in App Store Connect **with the 0.2.4 submission, not before**: the answers are
+    app-wide, and 0.2.0 (in review) has no push. TestFlight builds do not need them changed.
 - Quick-reply text is sent to the AI provider **the user configures with their own API key**; that is the user's
   own account with that provider, not collection by the developer. The in-app provider setup explains what is sent.
 - The published policy is [`privacy-policy.md`](privacy-policy.md), copied to the `ahp-client-legal` repository that
-  serves the Privacy Policy URL. It covers both Android and iOS (Keychain, Face ID, local notifications, StoreKit and
-  the optional AI quick-reply providers) — publish the updated copy there before submitting for review.
-- `PrivacyInfo.xcprivacy` already declares: no tracking, no collected data, UserDefaults (`CA92.1`) and
-  file timestamps (`C617.1`).
-- **Push (follow-up iOS PR, design `b86e36a`):** Android now offers opt-in push through the developer's Hostline push relay
-  (end-to-end encrypted; the policy names the routing metadata the relay and FCM see). The iOS build does not use it yet, so the
-  label above stays as is for the current iOS version; the iOS push PR revisits this section and `PrivacyInfo.xcprivacy` (APNs
-  device token sent to the relay → likely *Identifiers → Device ID*, App Functionality, not linked, no tracking).
+  serves the Privacy Policy URL. It covers both Android and iOS (Keychain, Face ID, local and push notifications, the
+  push relay and the metadata it, FCM and APNs see, StoreKit and the optional AI quick-reply providers) — publish the
+  updated copy there before submitting 0.2.4 for review.
+- `PrivacyInfo.xcprivacy` declares: no tracking; collected data **Device ID** (App Functionality, not linked, not
+  tracking); UserDefaults (`CA92.1`) and file timestamps (`C617.1`). The `HostlinePush` notification extension uses no
+  required-reason API, so it carries no manifest of its own.
+- **Push on iOS (design `b86e36a` §2/§4/§8):** opt-in per host, Pro-gated, off by default. The APNs token is not
+  requested until the first host's Notifications are turned on. Each host's keys are in the shared Keychain group
+  `<team>.com.greenjeans.ahpclient.push` (`AfterFirstUnlockThisDeviceOnly`), read by the `HostlinePush` Notification
+  Service Extension; the app's other Keychain items stay in its default group. A message that cannot be decrypted is
+  shown as the fixed "Hostline: a session needs you".
+- **Export compliance:** the app (and now its extension) uses only Apple's CryptoKit / Security and HTTPS for
+  end-to-end-encrypted notifications and data protection; `ITSAppUsesNonExemptEncryption` stays `false` unless the
+  developer decides otherwise; confirm the export-compliance answer before submitting 0.2.4.
 
 ## 5. Age Rating
 
