@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.PlainTooltip
@@ -73,6 +74,9 @@ import dev.ahpclient.state.ActivityState
 import dev.ahpclient.state.ConnState
 import dev.ahpclient.state.HostSessionEntry
 import dev.ahpclient.state.HostTerminalEntry
+import dev.ahpclient.state.NeedsYou
+import dev.ahpclient.state.NeedsYouCopy
+import dev.ahpclient.state.NeedsYouLine
 import dev.ahpclient.state.SessionCatalog
 import dev.ahpclient.state.SessionFilter
 import dev.ahpclient.state.SessionListModel
@@ -130,6 +134,11 @@ fun DrawerContent(
     selectedChat: String? = null,
     /** Opens a specific user sub-chat inside a session directly from the sessions list. */
     onOpenSubChat: (hostId: String?, sessionUri: String, chatUri: String) -> Unit = { hostId, sessionUri, _ -> onOpenSessionOnHost(hostId, sessionUri) },
+    /**
+     * Whether [host]'s own session list has arrived on this connection ([dev.ahpclient.state.RootStore.seeded]). Until it has, and while
+     * [connection] is not online, the needs-you line is not shown at all (F-2).
+     */
+    sessionsSeeded: Boolean = false,
 ) {
     val effectiveFilter = remember(filter, showArchived) { filter.copy(showArchived = showArchived) }
     val model = remember(entries, sessions, effectiveFilter, now, query) {
@@ -137,6 +146,21 @@ fun DrawerContent(
             SessionListModel.fromEntries(SessionCatalog.sortedEntries(entries), effectiveFilter, now, query)
         } else {
             SessionListModel.from(SessionCatalog.sorted(sessions), showArchived, now, query, filter = effectiveFilter)
+        }
+    }
+    // The needs-you line counts [sessions], the connected host's own list: the one the input-needed notifier watches.
+    val needsYou = NeedsYou.line(host?.name, connection, sessionsSeeded, sessions)
+    // Not saved with the filter: it is a look at who is waiting now, and starts off again for another host.
+    var waitingOnly by rememberSaveable(host?.id) { mutableStateOf(false) }
+    // While filtering, the rows are made from [sessions] each time it changes, so a session that is answered leaves the list at once.
+    // The saved facets are not applied: every waiting session the line counted is listed. Search still narrows, as typed.
+    val listModel = if (!waitingOnly) {
+        model
+    } else {
+        remember(sessions, host, effectiveFilter, now, query) {
+            val waiting = sessions.filter(NeedsYou::isWaiting).map { HostSessionEntry(host = host, summary = it) }
+            val unfaceted = effectiveFilter.copy(hostIds = emptySet(), providers = emptySet(), workspaces = emptySet(), initiators = emptySet())
+            SessionListModel.fromEntries(SessionCatalog.sortedEntries(waiting), unfaceted, now, query).copy(filter = effectiveFilter)
         }
     }
     var filterSheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -170,6 +194,7 @@ fun DrawerContent(
                 }
             }
             HorizontalDivider()
+            if (host != null) NeedsYouHeader(needsYou, waitingOnly, onFilter = { waitingOnly = true }, onClear = { waitingOnly = false })
             if (host == null) {
                 Column(Modifier.weight(1f).fillMaxWidth().padding(16.dp).testTag("drawer_no_host"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Connect to a host to see its sessions.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -177,7 +202,8 @@ fun DrawerContent(
                 }
             } else {
                 SessionList(
-                    model = model,
+                    model = listModel,
+                    waitingOnly = waitingOnly,
                     connection = connection,
                     stale = stale,
                     selected = selected,
@@ -386,9 +412,51 @@ private fun HostButton(host: HostRef?, connectedHosts: List<HostRef>, connection
     }
 }
 
+/**
+ * The needs-you line at the head of the sessions list, and while the list shows only waiting sessions, the chip that clears that. [line]
+ * is null when nothing may be said (not online, or the host's list has not arrived): then there is no line, never a zero.
+ */
+@Composable
+private fun NeedsYouHeader(line: NeedsYouLine?, filtering: Boolean, onFilter: () -> Unit, onClear: () -> Unit) {
+    if (line == null && !filtering) return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
+        if (line != null && line.tappable) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable(onClickLabel = "Show only these", role = Role.Button, onClick = onFilter)
+                    .padding(horizontal = 12.dp)
+                    .semantics(mergeDescendants = true) {}
+                    .testTag("needs_you_line"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(line.text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        } else if (line != null) {
+            Text(
+                line.text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("needs_you_line"),
+            )
+        }
+        if (filtering) {
+            InputChip(
+                selected = true,
+                onClick = onClear,
+                label = { Text(NeedsYouCopy.FILTER_CHIP) },
+                trailingIcon = { Icon(AppIcons.Clear, contentDescription = NeedsYouCopy.CLEAR_FILTER, modifier = Modifier.size(18.dp)) },
+                modifier = Modifier.padding(horizontal = 12.dp).testTag("needs_you_clear"),
+            )
+        }
+    }
+}
+
 @Composable
 private fun SessionList(
     model: SessionListModel,
+    waitingOnly: Boolean,
     connection: ConnState?,
     stale: Boolean,
     selected: String?,
@@ -442,7 +510,18 @@ private fun SessionList(
             }
         }
         if (model.rows.isEmpty()) {
-            item(key = "empty") { EmptyList(model, connection, onResetFilter) }
+            item(key = "empty") {
+                if (waitingOnly) {
+                    Text(
+                        NeedsYouCopy.FILTER_EMPTY,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("empty_list").padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                } else {
+                    EmptyList(model, connection, onResetFilter)
+                }
+            }
         } else {
             model.groups.forEach { group ->
                 val groupTitle = group.title

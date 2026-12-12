@@ -145,7 +145,7 @@ class InputNeededDetector {
     private var seeded = false
 
     fun onSessions(sessions: List<SessionSummary>): List<InputNeeded> {
-        val nowWaiting = sessions.filter { it.status.activityState == ActivityState.NEEDS_INPUT }
+        val nowWaiting = sessions.filter(NeedsYou::isWaiting)
         val started = if (seeded) nowWaiting.filter { it.resource !in waiting } else emptyList()
         waiting.clear()
         nowWaiting.forEach { waiting += it.resource }
@@ -176,7 +176,7 @@ class InputNeededNotifier(
     /** Runs until cancelled. */
     suspend fun run() = coroutineScope {
         sessions.collect { list ->
-            val waiting = list.filter { it.status.activityState == ActivityState.NEEDS_INPUT }.map { it.resource }.toSet()
+            val waiting = NeedsYou.waiting(list)
             pending.keys.filter { it !in waiting }.forEach { pending.remove(it)?.cancel() }
             notified.filter { it !in waiting }.forEach { uri ->
                 notified.remove(uri)

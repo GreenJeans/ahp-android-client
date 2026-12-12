@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Needs-you line in the sessions list (0.2.5, Android `versionCode 8`, iOS build 8)
+- The head of the sessions list says how many of the connected host's sessions wait on you ("2 sessions waiting on you on <host>"), counted from the same session list and the same test the input-needed notifications use, so the line and the notification shade agree. A session counts once however many requests it has stacked up.
+- Shown only while the host is online and its own session list has arrived; while connecting, reconnecting, offline or before the list arrives there is no line at all, never a false zero. With nobody waiting it is a quiet, non-tappable "All caught up".
+- Tapping the line lists only the waiting sessions, live: an answered session leaves the list at once. A "Waiting on you" chip clears it. The filter is not saved with the session filter, and the saved facets do not hide waiting sessions while it is on.
+- The words live in one place (`NeedsYouCopy`) for review.
+
 ### Push notifications from ahpd hosts (Android; design `b86e36a`)
 - **"Notifications from this host"** (Settings → Background): a per-host switch, off by default and Pro-gated, for hosts running `ahpd` 0.16+ with `@ahpd/push`. When on, the host tells this phone when one of your sessions needs you, finishes or fails, even with the app closed — no foreground service needed. Disabled with the reason on older hosts ("Needs ahpd 0.16+ with push"), while notifications are blocked, or on a phone without Google Play services (which is pointed to "Monitor in background").
 - **End-to-end encrypted**: each host gets its own P-256 key pair and auth secret on the phone (sealed with Android Keystore). The host seals every notification for this phone (Web Push, RFC 8291); the Hostline push relay and Firebase Cloud Messaging forward it and cannot read it. A message that cannot be opened shows a fixed "Hostline: a session needs you", never its contents. Tapping a notification opens the session only if the host whose key opened it lists that session (connecting to that host first on a cold start), otherwise that host's inbox.

@@ -47,11 +47,17 @@ class RootStore {
      */
     val stale: StateFlow<Boolean> = _stale.asStateFlow()
 
-    // Guarded by lock.
-    private var live = false
+    // Written under lock.
+    private val _live = MutableStateFlow(false)
+
+    /**
+     * True once the host's own list has been taken, which nothing later undoes. A list that is only a seed does not count. This is the
+     * baseline the input-needed detector starts from, so the needs-you count is not shown before it (see [NeedsYou]).
+     */
+    val seeded: StateFlow<Boolean> = _live.asStateFlow()
 
     /** True once the host's own list has been taken, which nothing later undoes. A list that is only a seed does not count. */
-    val hasLiveCatalog: Boolean get() = platformSynchronized(lock) { live }
+    val hasLiveCatalog: Boolean get() = _live.value
 
     fun seedRoot(state: RootState) {
         _root.value = state
@@ -64,7 +70,7 @@ class RootStore {
      * @return true when the rows were taken.
      */
     fun seedStale(items: List<SessionSummary>): Boolean = platformSynchronized(lock) {
-        if (live) return false
+        if (_live.value) return false
         _stale.value = true
         byUri.clear()
         items.forEach { byUri[it.resource] = it }
@@ -74,10 +80,13 @@ class RootStore {
 
     /** Replaces the whole list with the host's own, for example after a (re)connect, and ends [stale]. */
     fun replaceCatalog(items: List<SessionSummary>) {
-        mutate {
-            byUri.clear()
-            items.forEach { byUri[it.resource] = it }
-            live = true
+        platformSynchronized(lock) {
+            mutate {
+                byUri.clear()
+                items.forEach { byUri[it.resource] = it }
+            }
+            // After the rows and under the same lock, so no one sees "seeded" with the list from before, and a late seed cannot slip in.
+            _live.value = true
         }
         // After the rows, so no one sees the old ones without the mark.
         _stale.value = false
