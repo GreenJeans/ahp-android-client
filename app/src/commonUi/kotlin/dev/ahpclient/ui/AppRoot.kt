@@ -249,6 +249,8 @@ private fun Shell(
     val listed: List<SessionSummary> = connected?.let { it.session.root.sessions.collectAsStateWithLifecycle().value }.orEmpty()
     // The list is only what was saved last time until the host sends its own: to look at, with nothing in it to act on.
     val stale = connected?.let { it.session.root.stale.collectAsStateWithLifecycle().value } == true
+    // Whether the host's own list has arrived: before it, the needs-you line says nothing rather than a false zero.
+    val sessionsSeeded = connected?.let { it.session.root.seeded.collectAsStateWithLifecycle().value } == true
     // Once this host has refused to add a folder on this connection, "Add folder" is not offered again for it.
     val addFolderRefusal = connected?.let { it.session.refusals.addFolder.collectAsStateWithLifecycle().value }
     // The same for removing a folder, kept apart: each is hidden only after its own refusal.
@@ -359,6 +361,7 @@ private fun Shell(
                 onOpenAutomations = if (automationsOffered) ({ automationsOpen = true }) else null,
                 selectedChat = open?.chat?.uri,
                 onOpenSubChat = showSubChatOnHost,
+                sessionsSeeded = sessionsSeeded,
             )
         },
     ) {
