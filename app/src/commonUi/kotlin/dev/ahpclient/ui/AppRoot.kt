@@ -27,6 +27,7 @@ import com.microsoft.agenthostprotocol.generated.SessionState
 import com.microsoft.agenthostprotocol.generated.SessionSummary
 import dev.ahpclient.ai.QuickReplyController
 import dev.ahpclient.app.AppController
+import dev.ahpclient.direct.DirectHost
 import dev.ahpclient.app.AppState
 import dev.ahpclient.app.ConnectedHost
 import dev.ahpclient.app.HostCatalog
@@ -316,6 +317,13 @@ private fun Shell(
             AppController.AddHostResult.NotSaved -> "The host could not be saved on this phone."
         }
     }
+    val editHost: suspend (DirectHost, String, String, String?) -> String? = { host, name, address, token ->
+        when (val result = controller.editDirectHost(host.id, name, address, token)) {
+            is AppController.EditHostResult.Saved -> null
+            is AppController.EditHostResult.Invalid -> result.reason
+            AppController.EditHostResult.NotSaved -> "The change could not be saved on this phone."
+        }
+    }
 
     // The focused host's own terminals: only from the host's live root state, never a saved list.
     val hostTerminals = remember(rootState) { HostTerminalEntry.of(rootState) }
@@ -396,6 +404,9 @@ private fun Shell(
                     onAddHost = addHost,
                     // Removing the host that is connected ends its connection first (the controller does that).
                     onRemoveHost = { host -> scope.launch { controller.removeDirectHost(host.id) } },
+                    // Editing the connected host's address or token ends its connection (the controller does that); a rename does not.
+                    onEditHost = editHost,
+                    hasToken = controller::directHostHasToken,
                     connectedId = connected?.host?.id,
                     monitorEnabled = monitorEnabled,
                     notificationsAllowed = notificationsAllowed,
@@ -542,6 +553,8 @@ private fun Shell(
             // Settings is where hosts are managed; it opens over the menu as the gear does.
             onManageHosts = { page = Page.SETTINGS; menu.close() },
             onAddHost = addHost,
+            onEditHost = editHost,
+            hasToken = controller::directHostHasToken,
             onSignIn = controller::signIn,
             connectedHosts = hostConnections,
             onConnectHost = controller::connectHost,

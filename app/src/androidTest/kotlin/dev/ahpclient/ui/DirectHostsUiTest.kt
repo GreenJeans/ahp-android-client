@@ -11,12 +11,15 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ahpclient.app.AppState
 import dev.ahpclient.app.DirectEntry
 import dev.ahpclient.app.SignInStep
 import dev.ahpclient.direct.DirectHost
+import dev.ahpclient.direct.HostAddress
 import dev.ahpclient.ui.theme.AhpTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,11 +48,14 @@ class DirectHostsUiTest {
         onSignIn: (() -> Unit)? = {},
         onSignOut: () -> Unit = {},
         connectedId: String? = null,
+        onEditHost: (suspend (DirectHost, String, String, String?) -> String?)? = { _, _, _, _ -> null },
+        hasToken: suspend (String) -> Boolean = { false },
     ) = rule.setContent {
         AhpTheme {
             SettingsScreen(
                 onBack = {}, signedIn = signedIn, onSignIn = onSignIn, onSignOut = onSignOut,
                 direct = direct, onAddHost = onAddHost, onRemoveHost = onRemoveHost, connectedId = connectedId,
+                onEditHost = onEditHost, hasToken = hasToken,
             )
         }
     }
@@ -206,6 +212,84 @@ class DirectHostsUiTest {
         rule.onNodeWithTag("remove_${server.id}").performClick()
         rule.onNodeWithTag("remove_host_dialog").assertIsDisplayed()
         rule.onNodeWithText("connection ends too", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun theAddFormSaysAhpdsStandardPort() {
+        show()
+
+        rule.onNodeWithTag("add_host").performClick()
+        rule.onNodeWithText("with the port (9191 unless you changed it)", substring = true).assertIsDisplayed()
+        // The placeholder is drawn once the field has focus.
+        rule.onNodeWithTag("add_host_address").performClick()
+        rule.onNodeWithText("192.168.1.20:9191", useUnmergedTree = true).assertExists()
+        assertEquals(9191, HostAddress.DEFAULT_PORT)
+    }
+
+    private data class Edit(val host: DirectHost, val name: String, val address: String, val token: String?)
+
+    @Test
+    fun editOpensTheSameFormFilledInAndSaysATokenIsSetWithoutShowingIt() {
+        show(hasToken = { it == laptop.id })
+
+        rule.onNodeWithTag("edit_${laptop.id}").assertHasClickAction().performClick()
+        rule.onNodeWithTag("edit_host_dialog").assertIsDisplayed()
+        rule.onNodeWithTag("add_host_address").assertTextContains("ws://192.168.1.20:9187")
+        rule.onNodeWithTag("add_host_name").assertTextContains("Laptop")
+        rule.waitForIdle()
+        rule.onNodeWithTag("edit_host_token_status", useUnmergedTree = true).assertTextContains("A token is set", substring = true)
+        rule.onNodeWithTag("add_host_confirm").assertTextContains("Save")
+    }
+
+    @Test
+    fun savingAnEditWithTheTokenUntouchedPassesNoTokenAndCloses() {
+        val edits = mutableListOf<Edit>()
+        show(onEditHost = { host, name, address, token -> edits += Edit(host, name, address, token); null }, hasToken = { true })
+
+        rule.onNodeWithTag("edit_${laptop.id}").performClick()
+        rule.onNodeWithTag("add_host_address").performTextClearance()
+        rule.onNodeWithTag("add_host_address").performTextInput("192.168.1.20:9191")
+        rule.onNodeWithTag("add_host_confirm").performClick()
+        rule.waitForIdle()
+
+        assertEquals(listOf(Edit(laptop, "Laptop", "192.168.1.20:9191", null)), edits)
+        rule.onNodeWithTag("edit_host_dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun aTokenTypedInTheEditFormReplacesTheSavedOne() {
+        val edits = mutableListOf<Edit>()
+        show(onEditHost = { host, name, address, token -> edits += Edit(host, name, address, token); null }, hasToken = { true })
+
+        rule.onNodeWithTag("edit_${server.id}").performClick()
+        rule.onNodeWithTag("add_host_name").performTextClearance()
+        rule.onNodeWithTag("add_host_name").performTextInput("Prod")
+        rule.onNodeWithTag("add_host_token").performTextInput("n3w")
+        rule.onNodeWithTag("add_host_confirm").performClick()
+        rule.waitForIdle()
+
+        assertEquals(listOf(Edit(server, "Prod", "wss://agents.example.com", "n3w")), edits)
+    }
+
+    @Test
+    fun aRefusedEditStaysOpenWithTheReason() {
+        show(onEditHost = { _, _, _, _ -> "ws:// is not encrypted, so it is only allowed to this phone or a private network address." })
+
+        rule.onNodeWithTag("edit_${laptop.id}").performClick()
+        rule.onNodeWithTag("add_host_address").performTextClearance()
+        rule.onNodeWithTag("add_host_address").performTextInput("8.8.8.8")
+        rule.onNodeWithTag("add_host_confirm").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("edit_host_dialog").assertIsDisplayed()
+        rule.onNodeWithTag("add_host_error").assertIsDisplayed()
+    }
+
+    @Test
+    fun withoutAWayToEditThereIsNoEditButton() {
+        show(onEditHost = null)
+
+        rule.onNodeWithTag("edit_${laptop.id}").assertDoesNotExist()
     }
 
     @Test

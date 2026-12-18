@@ -54,6 +54,7 @@ import dev.ahpclient.app.HostEntry
 import dev.ahpclient.app.HostList
 import dev.ahpclient.app.HostRef
 import dev.ahpclient.direct.DirectHost
+import dev.ahpclient.direct.HostAddress
 import dev.ahpclient.state.ConnState
 import dev.ahpclient.tunnel.DemoAhpHost
 import dev.ahpclient.tunnel.TunnelInfo
@@ -131,8 +132,13 @@ fun HostSheet(
     onTryDemo: (() -> Unit)? = null,
     /** Per-host controls drawn inside each connected host's card (the automations master switch); nothing by default. */
     hostControls: @Composable (HostRef) -> Unit = {},
+    /** Changes a saved direct host in place (null token = keep it): returns why not, or null when saved. Null hides the edit action. */
+    onEditHost: (suspend (DirectHost, String, String, String?) -> String?)? = null,
+    /** Whether a token is saved for the direct host with that id, for the edit form to say so. */
+    hasToken: suspend (String) -> Boolean = { false },
 ) {
     var adding by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { onRefresh() }
     val activeHosts: List<Pair<HostRef, ConnState?>> = when {
         connectedHosts.isNotEmpty() -> connectedHosts
@@ -204,7 +210,10 @@ fun HostSheet(
                     val shape = connectedShape(index, others.size)
                     when (other) {
                         is OtherHost.Tunnel -> HostRow(other.entry, shape, { pickHost(HostRef.Tunnel(it)); close() }, color = card)
-                        is OtherHost.Direct -> DirectRow(other.entry, shape, { pickHost(HostRef.Direct(it)); close() }, onRemove = null, color = card)
+                        is OtherHost.Direct -> DirectRow(
+                            other.entry, shape, { pickHost(HostRef.Direct(it)); close() }, onRemove = null, color = card,
+                            onEdit = onEditHost?.let { { editingId = other.entry.host.id } },
+                        )
                     }
                 }
             } else if (hasConnected && !(catalog.list == HostList.NotSignedIn && onSignIn != null)) {
@@ -239,6 +248,10 @@ fun HostSheet(
     }
     if (adding && onAddHost != null) {
         AddHostDialog(onDismiss = { adding = false }, onAdd = onAddHost, onAdded = { adding = false })
+    }
+    val editing = editingId?.let { id -> catalog.direct.firstOrNull { it.host.id == id }?.host }
+    if (editing != null && onEditHost != null) {
+        EditHostDialog(editing, hasToken, onDismiss = { editingId = null }, onSave = onEditHost, onSaved = { editingId = null })
     }
 }
 
@@ -313,8 +326,8 @@ internal fun HostRow(entry: HostEntry, shape: Shape, onConnect: (TunnelInfo) -> 
 }
 
 /**
- * A host added by address: its name and where it is, with a way to connect to it when [onConnect] is given and to take it away when
- * [onRemove] is. [connected] marks the one this phone is connected to now.
+ * A host added by address: its name and where it is, with a way to connect to it when [onConnect] is given, to change it when [onEdit]
+ * is, and to take it away when [onRemove] is. [connected] marks the one this phone is connected to now.
  */
 @Composable
 internal fun DirectRow(
@@ -324,6 +337,7 @@ internal fun DirectRow(
     onRemove: (() -> Unit)?,
     color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     connected: Boolean = false,
+    onEdit: (() -> Unit)? = null,
 ) {
     val host = entry.host
     TileCard(
@@ -333,7 +347,7 @@ internal fun DirectRow(
         color = color,
         modifier = Modifier.heightIn(min = 56.dp).testTag("direct_${host.id}"),
     ) {
-        Row(modifier = Modifier.padding(start = 16.dp, end = if (onRemove != null) 4.dp else 16.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.padding(start = 16.dp, end = if (onRemove != null || onEdit != null) 4.dp else 16.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(host.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
@@ -348,6 +362,11 @@ internal fun DirectRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (onEdit != null) {
+                IconButton(onClick = onEdit, modifier = Modifier.size(48.dp).testTag("edit_${host.id}")) {
+                    Icon(AppIcons.Edit, contentDescription = "Edit ${host.name}")
+                }
             }
             if (onRemove != null) {
                 IconButton(onClick = onRemove, modifier = Modifier.size(48.dp).testTag("remove_${host.id}")) {
@@ -364,26 +383,56 @@ internal fun DirectRow(
  */
 @Composable
 internal fun AddHostDialog(onDismiss: () -> Unit, onAdd: suspend (String, String, String) -> String?, onAdded: () -> Unit) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var address by rememberSaveable { mutableStateOf("") }
+    HostFormDialog(editing = null, tokenSet = false, onDismiss = onDismiss, onSave = { name, address, token -> onAdd(name, address, token.orEmpty()) }, onSaved = onAdded)
+}
+
+/**
+ * The same form as [AddHostDialog], filled in with [host]'s name and address, to change that saved host in place. The saved token is
+ * never shown: [hasToken] says whether one is set, a token typed here replaces it, and leaving the field empty keeps it. [onSave] gets
+ * null for an untouched token and says why the change could not be saved, or null when it was.
+ */
+@Composable
+internal fun EditHostDialog(
+    host: DirectHost,
+    hasToken: suspend (String) -> Boolean,
+    onDismiss: () -> Unit,
+    onSave: suspend (DirectHost, String, String, String?) -> String?,
+    onSaved: () -> Unit,
+) {
+    var tokenSet by remember(host.id) { mutableStateOf(false) }
+    LaunchedEffect(host.id) { tokenSet = hasToken(host.id) }
+    HostFormDialog(editing = host, tokenSet = tokenSet, onDismiss = onDismiss, onSave = { name, address, token -> onSave(host, name, address, token) }, onSaved = onSaved)
+}
+
+/** The add form, or with [editing] the edit form of that host. [onSave] gets the token typed, or null for none typed. */
+@Composable
+private fun HostFormDialog(
+    editing: DirectHost?,
+    tokenSet: Boolean,
+    onDismiss: () -> Unit,
+    onSave: suspend (String, String, String?) -> String?,
+    onSaved: () -> Unit,
+) {
+    var name by rememberSaveable(editing?.id) { mutableStateOf(editing?.name.orEmpty()) }
+    var address by rememberSaveable(editing?.id) { mutableStateOf(editing?.url.orEmpty()) }
     var token by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        modifier = Modifier.testTag("add_host_dialog"),
-        title = { Text("Add a host") },
+        modifier = Modifier.testTag(if (editing == null) "add_host_dialog" else "edit_host_dialog"),
+        title = { Text(if (editing == null) "Add a host" else "Edit “${editing.name}”") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "For a host that listens on its own address, such as ahpd. Use the address of the machine it runs on, with the port (9187 unless you changed it). " +
+                    "For a host that listens on its own address, such as ahpd. Use the address of the machine it runs on, with the port (${HostAddress.DEFAULT_PORT} unless you changed it). " +
                         "A ws:// address is not encrypted, so it is only accepted for this phone or a private network address.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
                     value = address, onValueChange = { address = it; error = null }, label = { Text("Address") }, singleLine = true,
-                    placeholder = { Text("192.168.1.20:9187") },
+                    placeholder = { Text("192.168.1.20:${HostAddress.DEFAULT_PORT}") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth().testTag("add_host_address"),
                 )
@@ -395,6 +444,14 @@ internal fun AddHostDialog(onDismiss: () -> Unit, onAdd: suspend (String, String
                     value = token, onValueChange = { token = it; error = null }, label = { Text("Connection token") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    supportingText = editing?.let {
+                        {
+                            Text(
+                                if (tokenSet) "A token is set. Type a new one to replace it, or leave this empty to keep it." else "No token is set. Type one if the host asks for it.",
+                                modifier = Modifier.testTag("edit_host_token_status"),
+                            )
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().testTag("add_host_token"),
                 )
                 error?.let { ErrorText(it, Modifier.testTag("add_host_error")) }
@@ -406,18 +463,18 @@ internal fun AddHostDialog(onDismiss: () -> Unit, onAdd: suspend (String, String
                 onClick = {
                     busy = true
                     scope.launch {
-                        val problem = onAdd(name, address, token)
+                        val problem = onSave(name, address, token.takeIf { it.isNotBlank() })
                         busy = false
                         if (problem == null) {
                             token = ""
-                            onAdded()
+                            onSaved()
                         } else {
                             error = problem
                         }
                     }
                 },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("add_host_confirm"),
-            ) { Text("Add") }
+            ) { Text(if (editing == null) "Add" else "Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag("add_host_cancel")) { Text("Cancel") } },
     )

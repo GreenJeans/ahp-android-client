@@ -593,6 +593,89 @@ class AppController(
         }
     }
 
+    /** What [editDirectHost] came to. */
+    sealed interface EditHostResult {
+        data class Saved(val host: DirectHost) : EditHostResult
+
+        /** [reason] is written for the person who typed it. Nothing was changed. */
+        data class Invalid(val reason: String) : EditHostResult
+
+        /** The change or the new token could not be saved on this phone. The saved host is as it was. */
+        data object NotSaved : EditHostResult
+    }
+
+    /**
+     * Changes the saved direct host with [id] in place: its [name], its [address] (checked by [HostAddress.check], as when it was added)
+     * and, when [token] is not null and not blank, its token. A null or blank [token] keeps the one saved. The id does not change, so the
+     * host keeps its permission tier, its place in the saved list and its "last used" mark.
+     *
+     * The next connection reads the host and its token afresh, so it uses what was saved here. If the host is connected when its address
+     * or token changes, that connection (made to the old address or with the old token) is ended; a new name alone is shown in place.
+     */
+    suspend fun editDirectHost(id: String, name: String, address: String, token: String?): EditHostResult {
+        if (directSessions == null) return EditHostResult.Invalid("Changing a host added by its address is not available here.")
+        val current = directHosts
+        val index = current.indexOfFirst { it.id == id }
+        if (index < 0) return EditHostResult.Invalid("That host is no longer saved.")
+        val old = current[index]
+        val checked = HostAddress.check(address)
+        val ok = checked as? HostAddressCheck.Ok ?: return EditHostResult.Invalid((checked as HostAddressCheck.Refused).reason)
+        current.firstOrNull { it.id != id && it.url == ok.url }?.let { return EditHostResult.Invalid("That address is already added as “${it.name}”.") }
+        val updated = old.copy(name = DirectHostCodec.cleanName(name).ifEmpty { ok.host }, url = ok.url)
+        val newToken = token?.trim()?.takeIf { it.isNotEmpty() }
+        val list = current.toMutableList().also { it[index] = updated }
+        return try {
+            val previousToken = if (newToken != null) {
+                val vault = directVault ?: return EditHostResult.NotSaved
+                vault.get(id).also { vault.put(id, Secret(newToken)) }
+            } else {
+                null
+            }
+            try {
+                directStore.save(list)
+            } catch (e: IOException) {
+                // The host was not changed, so neither is its token.
+                if (newToken != null) {
+                    try {
+                        if (previousToken != null) directVault?.put(id, previousToken) else directVault?.remove(id)
+                    } catch (_: IOException) {
+                    } catch (_: VaultCryptoException) {
+                    }
+                }
+                throw e
+            }
+            directHosts = list
+            if (updated.url != old.url || newToken != null) {
+                disconnectFrom(id)
+            } else if (updated.name != old.name) {
+                showRenamed(updated)
+            }
+            publishDirect()
+            EditHostResult.Saved(updated)
+        } catch (_: IOException) {
+            EditHostResult.NotSaved
+        } catch (_: VaultCryptoException) {
+            EditHostResult.NotSaved
+        }
+    }
+
+    /** Whether a token is saved for the direct host with [id]; false when the vault cannot be read. */
+    suspend fun directHostHasToken(id: String): Boolean = try {
+        directVault?.has(id) == true
+    } catch (_: IOException) {
+        false
+    } catch (_: VaultCryptoException) {
+        false
+    }
+
+    /** Puts [host]'s new name on its live connection, if it has one, without reconnecting. */
+    @Synchronized
+    private fun showRenamed(host: DirectHost) {
+        val ref = HostRef.Direct(host)
+        _connectedHosts.update { list -> list.map { if (it.host.id == host.id) it.copy(host = ref) else it } }
+        _state.update { s -> if (s is AppState.Connected && s.host.id == host.id) s.copy(host = ref) else s }
+    }
+
     /**
      * Removes a direct host: its token, its saved permissions and the saved session list go with it. If it is connected, its
      * connection is ended first. Signing out of GitHub never does any of this.

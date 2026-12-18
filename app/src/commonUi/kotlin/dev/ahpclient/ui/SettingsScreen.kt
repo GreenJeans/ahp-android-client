@@ -82,6 +82,10 @@ fun SettingsScreen(
     /** Adds a host: returns why it could not be added, or null when it was. Null here hides the add button. */
     onAddHost: (suspend (name: String, address: String, token: String) -> String?)? = null,
     onRemoveHost: (DirectHost) -> Unit = {},
+    /** Changes a saved direct host in place (null token = keep it): returns why not, or null when saved. Null hides the edit action. */
+    onEditHost: (suspend (DirectHost, String, String, String?) -> String?)? = null,
+    /** Whether a token is saved for the direct host with that id, for the edit form to say so. */
+    hasToken: suspend (String) -> Boolean = { false },
     /** The id of the host connected now, of either kind; null with none. Signing out or removing that host ends its connection, and the dialogs say so. */
     connectedId: String? = null,
     monitorEnabled: Boolean = false,
@@ -136,7 +140,7 @@ fun SettingsScreen(
                 .padding(bottom = 16.dp)
                 .testTag("settings_screen"),
         ) {
-            HostsSection(signedIn, tokenExpiresAt, renews, onSignIn, onSignOut, direct, onAddHost, onRemoveHost, connectedId)
+            HostsSection(signedIn, tokenExpiresAt, renews, onSignIn, onSignOut, direct, onAddHost, onRemoveHost, connectedId, onEditHost, hasToken)
             SectionHeader("Display")
             TileCard(shape = connectedShape(0, 3)) { TilePadding { ThemeRow(theme, onTheme) } }
             Spacer(Modifier.height(Design.Gap))
@@ -470,8 +474,11 @@ private fun HostsSection(
     onAddHost: (suspend (name: String, address: String, token: String) -> String?)?,
     onRemoveHost: (DirectHost) -> Unit,
     connectedId: String?,
+    onEditHost: (suspend (DirectHost, String, String, String?) -> String?)?,
+    hasToken: suspend (String) -> Boolean,
 ) {
     var adding by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<DirectHost?>(null) }
     var confirmingSignOut by rememberSaveable { mutableStateOf(false) }
     SectionHeader("Hosts")
@@ -511,7 +518,10 @@ private fun HostsSection(
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(Design.Gap)) {
             direct.forEachIndexed { index, entry ->
-                DirectRow(entry, connectedShape(index, direct.size), onConnect = null, onRemove = { removing = entry.host }, connected = entry.host.id == connectedId)
+                DirectRow(
+                    entry, connectedShape(index, direct.size), onConnect = null, onRemove = { removing = entry.host }, connected = entry.host.id == connectedId,
+                    onEdit = onEditHost?.let { { editingId = entry.host.id } },
+                )
             }
         }
     }
@@ -523,6 +533,10 @@ private fun HostsSection(
     }
     if (adding && onAddHost != null) {
         AddHostDialog(onDismiss = { adding = false }, onAdd = onAddHost, onAdded = { adding = false })
+    }
+    val editing = editingId?.let { id -> direct.firstOrNull { it.host.id == id }?.host }
+    if (editing != null && onEditHost != null) {
+        EditHostDialog(editing, hasToken, onDismiss = { editingId = null }, onSave = onEditHost, onSaved = { editingId = null })
     }
     removing?.let { host ->
         AlertDialog(
