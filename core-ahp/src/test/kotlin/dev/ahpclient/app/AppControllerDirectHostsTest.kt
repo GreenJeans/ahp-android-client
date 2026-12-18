@@ -377,6 +377,121 @@ class AppControllerDirectHostsTest {
     }
 
     @Test
+    fun `editing a host changes it in place - same id, tier, position and last used mark - and the next connect uses the new address and token`() = runTest {
+        withRig(saved = listOf(laptop, other), tokens = mapOf(laptop.id to "tok-old"), lastId = laptop.id, allowed = setOf(laptop.id)) {
+            controller.start()
+            awaitHosts()
+
+            val saved = assertIs<AppController.EditHostResult.Saved>(controller.editDirectHost(laptop.id, " Desk ", "192.168.1.20:9191", "tok-new"))
+
+            assertEquals(DirectHost(laptop.id, "Desk", "ws://192.168.1.20:9191"), saved.host)
+            assertEquals(listOf(saved.host, other), directStore.load(), "same entry, same place in the saved list")
+            assertEquals("tok-new", directVault.get(laptop.id)?.reveal())
+            val entry = controller.hosts.value.direct.single { it.host.id == laptop.id }
+            assertEquals(saved.host, entry.host)
+            assertTrue(entry.isLastUsed, "the last used mark is the id's, so it stays")
+            assertTrue(consentSettings.getValue(laptop.id).first.writes.isEmpty(), "the saved tier is not touched")
+
+            // The list item the screen held before the edit is stale: connecting through it still uses what was saved.
+            controller.connect(laptop)
+            val connected = assertIs<AppState.Connected>(state)
+            connected.session.connection.first { it == ConnState.Online }
+            runCurrent()
+            assertEquals(HostRef.Direct(saved.host), connected.host)
+            assertEquals(listOf<Pair<String, String?>>(laptop.id to "tok-new"), tokensSeen)
+            assertTrue(controller.interactionAllowed.value, "connected under the tier it had before the edit")
+        }
+    }
+
+    @Test
+    fun `an edit that leaves the token untouched keeps the saved token for the next connect`() = runTest {
+        withRig(saved = listOf(laptop), tokens = mapOf(laptop.id to "tok-keep")) {
+            controller.start()
+            awaitHosts()
+
+            assertIs<AppController.EditHostResult.Saved>(controller.editDirectHost(laptop.id, "Laptop", "192.168.1.20:9191", null))
+            assertIs<AppController.EditHostResult.Saved>(controller.editDirectHost(laptop.id, "Laptop", "192.168.1.20:9191", "   "))
+
+            assertEquals("tok-keep", directVault.get(laptop.id)?.reveal())
+            assertTrue(controller.directHostHasToken(laptop.id))
+            controller.connect(laptop)
+            (state as AppState.Connected).session.connection.first { it == ConnState.Online }
+            assertEquals(listOf<Pair<String, String?>>(laptop.id to "tok-keep"), tokensSeen)
+        }
+    }
+
+    @Test
+    fun `an edit to a refused or already added address is rejected and the saved host is unchanged`() = runTest {
+        withRig(saved = listOf(laptop, other), tokens = mapOf(laptop.id to "tok-old")) {
+            controller.start()
+            awaitHosts()
+
+            val refused = assertIs<AppController.EditHostResult.Invalid>(controller.editDirectHost(laptop.id, "Desk", "8.8.8.8:9191", "tok-new"))
+            assertTrue(refused.reason.contains("wss://"))
+            val repeated = assertIs<AppController.EditHostResult.Invalid>(controller.editDirectHost(laptop.id, "Desk", "wss://agents.example.com", "tok-new"))
+            assertTrue(repeated.reason.contains("Server"))
+            assertIs<AppController.EditHostResult.Invalid>(controller.editDirectHost("direct:gone-0000", "Desk", "192.168.1.30", null))
+
+            assertEquals(listOf(laptop, other), directStore.load())
+            assertEquals("tok-old", directVault.get(laptop.id)?.reveal())
+            assertEquals(listOf(laptop, other), controller.hosts.value.direct.map { it.host })
+        }
+    }
+
+    @Test
+    fun `an edit to the host's own address is not a duplicate, and an explicit old port is kept`() = runTest {
+        withRig(saved = listOf(laptop)) {
+            controller.start()
+            awaitHosts()
+
+            val saved = assertIs<AppController.EditHostResult.Saved>(controller.editDirectHost(laptop.id, "Renamed", laptop.url, null))
+            assertEquals("ws://192.168.1.20:9187", saved.host.url)
+            assertEquals("Renamed", saved.host.name)
+        }
+    }
+
+    @Test
+    fun `an edit that could not be saved changes neither the host nor its token`() = runTest {
+        withRig(tokens = mapOf(laptop.id to "tok-old")) {
+            val failing = object : dev.ahpclient.direct.DirectHostStore {
+                override suspend fun load() = listOf(laptop)
+                override suspend fun save(hosts: List<DirectHost>) = throw IOException("disk full")
+            }
+            val c = AppController(
+                GitHubDeviceAuth(baseUrl = server.url("/").toString()), github, DevTunnelsClient(serviceUrl = server.url("/").toString()), lastHost,
+                { _, _ -> error("unused") }, backgroundScope, directStore = failing, directVault = directVault,
+                directSessions = DirectSessionFactory { _, _, _ -> error("unused") },
+            )
+            c.start()
+            runCurrent()
+
+            assertEquals(AppController.EditHostResult.NotSaved, c.editDirectHost(laptop.id, "Desk", "192.168.1.30", "tok-new"))
+            assertEquals("tok-old", directVault.get(laptop.id)?.reveal(), "the old token is put back")
+            assertEquals(listOf(laptop), c.hosts.value.direct.map { it.host })
+        }
+    }
+
+    @Test
+    fun `editing the address of the connected host ends that connection, and a rename alone is shown in place`() = runTest {
+        withRig(saved = listOf(laptop)) {
+            controller.start()
+            awaitHosts()
+            controller.connect(laptop)
+            val first = assertIs<AppState.Connected>(state)
+            first.session.connection.first { it == ConnState.Online }
+
+            assertIs<AppController.EditHostResult.Saved>(controller.editDirectHost(laptop.id, "Desk", laptop.url, null))
+            val renamed = assertIs<AppState.Connected>(state)
+            assertSame(first.session, renamed.session, "a new name alone does not reconnect")
+            assertEquals("Desk", renamed.host.name)
+            assertEquals(listOf("Desk"), controller.connectedHosts.value.map { it.host.name })
+
+            assertIs<AppController.EditHostResult.Saved>(controller.editDirectHost(laptop.id, "Desk", "192.168.1.20:9191", null))
+            assertIs<AppState.Hosts>(state, "the connection to the old address is ended")
+        }
+    }
+
+    @Test
     fun `signing out of github leaves hosts added by address and their tokens alone`() = runTest {
         withRig(saved = listOf(laptop), tokens = mapOf(laptop.id to "tok-L"), signedIn = true) {
             server.enqueue(MockResponse().setBody(fixture("list-tunnels.json")).addHeader("Content-Type", "application/json"))
