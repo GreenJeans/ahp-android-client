@@ -261,6 +261,64 @@ class HostSessionTest {
     }
 
     @Test
+    fun `one session whose subscribe fails with an internal error is skipped and the rest of the restore completes`() = runTest {
+        // A snapshot reconnect that covers nothing: every open session is subscribed again by the restore sweep in attach.
+        val skipped = """{"type":"snapshot","snapshots":[]}"""
+        val notes = mutableListOf<String>()
+        val connector = ScriptedConnector(
+            HostScript(),
+            HostScript(subscribeErrors = mapOf(SESSION_B to -32603), onReconnect = { id -> result(id, skipped) }),
+        )
+        val host = HostSession(connector, backgroundScope, info, Backoff(jitter = 0.0), "client-1", note = { notes += it })
+        val rig = Rig(connector, host).start()
+        // The corrupt session is opened first, so the sweep reaches it before the healthy ones.
+        val corrupt = host.openSession(SESSION_B)
+        val healthy = listOf(SESSION_A, SESSION_C).map(host::openSession)
+        runCurrent()
+        assertTrue((healthy + corrupt).none { it.needsSubscribe }, "all three subscribed on the first connection")
+
+        rig.socket.serverCloses(1011)
+        host.awaitState { it is ConnState.Reconnecting }
+        host.awaitState { it == ConnState.Online }
+        runCurrent()
+
+        assertEquals(2, connector.connects.size, "the restore did not tear the connection down and reconnect")
+        assertEquals(ConnState.Online, host.connection.value)
+        val subscribed = rig.socket.sent.filter { it["method"]?.jsonPrimitive?.content == "subscribe" }
+            .map { it["params"]!!.jsonObject["channel"]!!.jsonPrimitive.content }
+        assertEquals(listOf(SESSION_B, SESSION_A, SESSION_C), subscribed, "the sweep went on past the corrupt session")
+        assertEquals(6, rig.titles().size, "the catalog loaded")
+        healthy.forEach { store ->
+            assertFalse(store.needsSubscribe, "${store.uri} was restored")
+            assertNull(store.error.value)
+        }
+        assertTrue(corrupt.needsSubscribe, "the corrupt session is skipped, so a later connection or open tries it again")
+        assertNull(corrupt.error.value, "an internal error is not the host saying the session is gone")
+        assertTrue(notes.any { "-32603" in it }, "the skip is logged: $notes")
+    }
+
+    @Test
+    fun `a channel whose subscribe fails with an internal error does not tear down the restore`() = runTest {
+        val skipped = """{"type":"snapshot","snapshots":[]}"""
+        val rig = rig(
+            HostScript(),
+            HostScript(subscribeErrors = mapOf(CHANGESET_A to -32603), onReconnect = { id -> result(id, skipped) }),
+        ).start()
+        rig.host.openChangeset(CHANGESET_A)
+        val session = rig.host.openSession(SESSION_C)
+        runCurrent()
+
+        rig.socket.serverCloses(1011)
+        rig.host.awaitState { it is ConnState.Reconnecting }
+        rig.host.awaitState { it == ConnState.Online }
+        runCurrent()
+
+        assertEquals(2, rig.connector.connects.size, "the restore did not tear the connection down and reconnect")
+        assertFalse(session.needsSubscribe, "the session was restored")
+        assertEquals(6, rig.titles().size, "the catalog loaded")
+    }
+
+    @Test
     fun `transient failures back off one second then two and reset after success`() = runTest {
         val rig = rig(HostScript(failure = IOException("boom")), HostScript(failure = IOException("boom")), HostScript())
 

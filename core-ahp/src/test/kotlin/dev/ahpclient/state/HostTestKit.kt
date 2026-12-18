@@ -83,6 +83,8 @@ internal class HostScript(
     val listJson: String = fixture("live/list-sessions.json"),
     val failure: Throwable? = null,
     val missingSessions: Set<String> = emptySet(),
+    /** Channels whose `subscribe` the host refuses with the given JSON-RPC error code (a corrupt session answering -32603, say). */
+    val subscribeErrors: Map<String, Int> = emptyMap(),
     /** What a subscribed session reports as waiting on the user, as the JSON array of `inputNeeded`; null for none. */
     val inputNeeded: String? = null,
     /** What the host answers to a `reconnect`; returning null is a host that has not answered yet. */
@@ -198,6 +200,7 @@ internal class HostScript(
     }
 
     internal fun subscribeReply(id: Long?, channel: String): String? = when {
+        channel in subscribeErrors -> error(id, subscribeErrors.getValue(channel), "Internal error")
         channel == "ahp-root://" -> if (onRootSubscribe != null) onRootSubscribe.invoke(id) else result(id, """{"snapshot":${rootSnapshotJson()}}""")
         channel.startsWith("ahp-terminal:/") || channel.startsWith("agenthost-terminal://") -> when {
             onTerminalSubscribe != null -> onTerminalSubscribe.invoke(id, channel)
