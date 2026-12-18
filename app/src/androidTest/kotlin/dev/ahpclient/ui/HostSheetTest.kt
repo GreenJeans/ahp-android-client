@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -85,9 +86,10 @@ class HostSheetTest {
         onManageHosts: () -> Unit = {},
         onAddHost: (suspend (String, String, String) -> String?)? = { _, _, _ -> null },
         onSignIn: (() -> Unit)? = {},
+        onEditHost: (suspend (DirectHost, String, String, String?) -> String?)? = null,
     ) = rule.setContent {
         AhpTheme {
-            HostSheet(catalog, connected, connection, onDismiss, onRefresh, onSwitch, onDisconnect, onManageHosts, onAddHost = onAddHost, onSignIn = onSignIn)
+            HostSheet(catalog, connected, connection, onDismiss, onRefresh, onSwitch, onDisconnect, onManageHosts, onAddHost = onAddHost, onSignIn = onSignIn, onEditHost = onEditHost)
         }
     }
 
@@ -342,6 +344,31 @@ class HostSheetTest {
         assertEquals(listOf(Triple("Desk", "192.168.1.30:9187", "s3cret")), added)
         rule.onNodeWithTag("add_host_dialog").assertDoesNotExist()
         rule.onNodeWithTag("direct_${desk.id}").assertIsDisplayed()
+    }
+
+    @Test
+    fun aSavedDirectHostIsEditedInPlaceFromTheSheetWithoutConnecting() {
+        val switched = mutableListOf<HostRef>()
+        show(onSwitch = { switched += it }, onEditHost = { host, name, address, _ ->
+            val edited = host.copy(name = name, url = "ws://$address")
+            catalog = catalog.copy(direct = catalog.direct.map { if (it.host.id == host.id) it.copy(host = edited) else it })
+            null
+        })
+
+        rule.onNodeWithTag("edit_${laptop.id}").performScrollTo().performClick()
+        rule.onNodeWithTag("edit_host_dialog").assertIsDisplayed()
+        rule.onNodeWithTag("add_host_address").performTextClearance()
+        rule.onNodeWithTag("add_host_address").performTextInput("192.168.1.20:9191")
+        rule.onNodeWithTag("add_host_name").performTextClearance()
+        rule.onNodeWithTag("add_host_name").performTextInput("Desk")
+        rule.onNodeWithTag("add_host_confirm").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("edit_host_dialog").assertDoesNotExist()
+        rule.onNodeWithTag("direct_${laptop.id}").assertIsDisplayed()
+        rule.onNodeWithText("Desk").assertIsDisplayed()
+        rule.onNodeWithText("192.168.1.20:9191 · not encrypted").assertIsDisplayed()
+        assertEquals(emptyList<HostRef>(), switched)
     }
 
     @Test
