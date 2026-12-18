@@ -54,6 +54,7 @@ import dev.ahpclient.app.HostEntry
 import dev.ahpclient.app.HostList
 import dev.ahpclient.app.HostRef
 import dev.ahpclient.direct.DirectHost
+import dev.ahpclient.direct.HostAddress
 import dev.ahpclient.state.ConnState
 import dev.ahpclient.tunnel.DemoAhpHost
 import dev.ahpclient.tunnel.TunnelInfo
@@ -377,13 +378,13 @@ internal fun AddHostDialog(onDismiss: () -> Unit, onAdd: suspend (String, String
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "For a host that listens on its own address, such as ahpd. Use the address of the machine it runs on, with the port (9187 unless you changed it). " +
+                    "For a host that listens on its own address, such as ahpd. Use the address of the machine it runs on, with the port (${HostAddress.DEFAULT_PORT} unless you changed it). " +
                         "A ws:// address is not encrypted, so it is only accepted for this phone or a private network address.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
                     value = address, onValueChange = { address = it; error = null }, label = { Text("Address") }, singleLine = true,
-                    placeholder = { Text("192.168.1.20:9187") },
+                    placeholder = { Text("192.168.1.20:${HostAddress.DEFAULT_PORT}") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth().testTag("add_host_address"),
                 )

@@ -215,7 +215,7 @@ class AppControllerDirectHostsTest {
 
             val added = assertIs<AppController.AddHostResult.Added>(controller.addDirectHost("  Laptop ", "192.168.1.20", " tok-1 "))
 
-            assertEquals("ws://192.168.1.20:9187", added.host.url)
+            assertEquals("ws://192.168.1.20:9191", added.host.url, "a bare address gets ahpd's standard port")
             assertEquals("Laptop", added.host.name)
             assertEquals(listOf(added.host), directStore.load())
             assertEquals("tok-1", directVault.get(added.host.id)?.reveal())

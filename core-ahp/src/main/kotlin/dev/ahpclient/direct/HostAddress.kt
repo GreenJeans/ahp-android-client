@@ -38,7 +38,8 @@ sealed interface HostAddressCheck {
  * The same check runs when a host is added and again each time it is connected to, so what was saved never decides on its own.
  */
 object HostAddress {
-    const val DEFAULT_PORT = 9187
+    /** ahpd's standard port, used when a bare `host` is written without one. An explicit port, any port, is always kept as written. */
+    const val DEFAULT_PORT = 9191
     const val MAX_LENGTH = 2_048
 
     fun check(input: String): HostAddressCheck {
@@ -69,7 +70,7 @@ object HostAddress {
                     "(10.x, 172.16-31.x, 192.168.x, 100.64-127.x, or localhost). Use wss:// for anything else, or the host's IP address.",
             )
         }
-        // A bare "host" or "host:port" is how ahpd is usually written down, and its port is not the web's: 9187 unless one was given.
+        // A bare "host" or "host:port" is how ahpd is usually written down, and its port is not the web's: [DEFAULT_PORT] unless one was given.
         val port = when {
             uri.port != -1 -> uri.port
             !hasScheme -> DEFAULT_PORT

@@ -14,8 +14,16 @@ class HostAddressTest {
     @Test
     fun `a bare address gets ahpd's port and ws`() {
         val checked = ok("192.168.1.20")
-        assertEquals("ws://192.168.1.20:9187", checked.url)
+        assertEquals("ws://192.168.1.20:9191", checked.url)
+        assertEquals(9191, HostAddress.DEFAULT_PORT)
         assertTrue(checked.cleartext)
+    }
+
+    @Test
+    fun `an explicit port that is not the default is honored, including the old 9187`() {
+        assertEquals("ws://192.168.1.20:9187", ok("192.168.1.20:9187").url)
+        assertEquals("ws://192.168.1.20:9187", ok("ws://192.168.1.20:9187").url)
+        assertEquals("ws://192.168.1.20:9191", ok("192.168.1.20:9191").url)
     }
 
     @Test
