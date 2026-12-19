@@ -1672,8 +1672,18 @@ class AppController(
         showHosts(from = connected)
     }
 
+    /**
+     * Signs out of GitHub, and only GitHub: the account's tunnel hosts go, but a connected host added by address never used the sign-in, so
+     * it stays up, keeps the screen, and keeps background monitoring on. With no such host connected, it is back to the sign-in screen.
+     */
     fun signOut() {
         scope.launch {
+            if (liveHosts().any { it.host is HostRef.Direct }) {
+                dropSignInKeepingConnection()
+                // As endSignIn does, after the tunnel sessions are stopped: none of their session titles stays on the phone.
+                safeClearCache()
+                return@launch
+            }
             endSignIn(notice = null, offerRevoke = true)
             try {
                 afterSignOut()
