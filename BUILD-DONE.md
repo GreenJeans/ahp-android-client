@@ -1,74 +1,88 @@
-# BUILD-DONE: GitHub sign-out is link-local
+# BUILD-DONE: optional per-session host label
 
-Branch `fix/github-signout-scope`, off `main` bc37a01 (PR #103). Not pushed.
+Branch `feat/session-host-label`, off public `main` bc37a01 (PR #103). Not pushed.
 
-**Status: DONE.** `:core-ahp:test` passes (1,794 tests, 0 failures, 0 skipped), and `:app:assembleGithubDebug` builds.
+**Status: DONE.** `:core-ahp:test` passes (1,809 tests, 0 failures). `:app:assembleGithubDebug` builds. The new instrumented UI
+tests (8) and the existing UI suites for the same screens (64) **were run** on an emulator (API 36.1) and pass.
 
-## Root cause
+## Commits
 
-`AppController.signOut()` (`core-ahp/src/main/kotlin/dev/ahpclient/app/AppController.kt`, line 1675 before this fix) always called
-`endSignIn(notice = null, offerRevoke = true)`. `endSignIn` (now line 1984) is the full "back to the sign-in screen" teardown:
+| Commit | Step |
+|---|---|
+| `2e2881e` | `HostLabel`, the `show_host_on_sessions` setting, list-model + side-menu + inbox + Settings wiring, 17 unit tests, 8 instrumented tests |
+| (this file) | BUILD-DONE.md |
 
-- line 1992–1994: `allLiveSessions()` → `_connectedHosts = emptyList()` → `stopAndForget()` on **every** live session, direct hosts
-  included;
-- line 2003: `_state` is replaced with `AppState.SignedOut`, so `AppRoot` swaps the whole app for `SignInScreen`. This is the "app
-  died" part. No exception or process kill was involved: it was a deliberate whole-app reset run for a GitHub-only action;
-- then `afterSignOut()` → `monitorSettings.setEnabled(false)` turned off background monitoring, which was still watching the direct
-  hosts.
+## The toggle
 
-The controller already had the right scoped path. `dropSignInKeepingConnection()` (line 2018) drops the token, the vault, and the tunnel
-sessions, keeps the direct sessions, and moves the focus to a direct host if a tunnel host was in front. But only the refused-sign-in
-paths (`loadHosts` / `launchWatch` on `AuthExpired`) used it. The user's own Sign out never did.
+Settings → Display → **"Show host on sessions"**, a switch placed after "Keep screen on". Default **OFF**. It is kept in `UiSettings` under
+the fixed key `show_host_on_sessions`, next to `keep_awake` and the other display choices. It is a plain preference, so Android and iOS
+both get it through the shared `KeyValueStore`. Nothing is written until it is changed.
 
-Ruled out: no crash path. The key and cache writes after a vault wipe are caught (`KeystoreSecureBox.seal` recreates the key, and
-`HostSession.saveCatalog` catches everything). The direct-host vault uses its own Keystore alias, so `vault.clear()` doesn't touch
-direct tokens.
+## Surfaces covered
 
-## Fix (10 lines, `AppController.signOut`)
+Only two places in the app render session rows: the side menu and the inbox. Both are covered.
 
-If any live host is a `HostRef.Direct`, `signOut()` now runs `dropSignInKeepingConnection()` and then `safeClearCache()`. The cache is
-cleared for the same reason `endSignIn` clears it: no tunnel session titles stay on the phone. Then it returns. It doesn't show the
-sign-in screen and doesn't run `afterSignOut`, so monitoring stays on for the direct hosts. With no direct host connected, the behavior
-is unchanged: `endSignIn`, the sign-in screen with the revoke offer, then `afterSignOut`. Auth wasn't redesigned. The fix is in shared
-`core-ahp`, so iOS gets it too.
+| Surface | When ON |
+|---|---|
+| Side menu, main list (every grouping/ordering) | every row shows the host label |
+| Side menu, search results (same list, narrowed) | same |
+| Side menu, "Waiting on you" filter (the needs-you line's filter) | same |
+| Side menu, **condensed** layout | label shown inline after the title (max 120dp, middle-ellipsis). Today condensed rows never show the host |
+| Inbox (the cross-host needs-you aggregate): waiting and finished cards | each card shows its host under the title, and screen readers hear "host X" |
 
-Trade-offs worth knowing:
-- In the direct-host-kept path, the "revoke on GitHub" offer isn't shown, because that offer lives on the sign-in screen, which no
-  longer takes over.
-- Clearing the one-host session-list cache also drops a direct host's cached list until that host's list next changes. In production
-  the vault wipe has already destroyed the key that blob was sealed with, so this costs nothing beyond what sign-out already cost.
+**Single-host lists show it too.** I chose this because it is the simpler, consistent rule: ON means every row says where it runs.
+It also means a row doesn't gain or lose its label when a second host connects or disconnects.
 
-## Regression tests (`core-ahp/src/test/kotlin/dev/ahpclient/app/AppControllerDirectHostsTest.kt`)
+**One exception: rows under a host heading** (grouping = Host). The heading already names the host, and the existing code deliberately
+leaves the label off those rows (`SessionFilterTest` asserts this). I kept that behavior with the toggle ON.
 
-These run at the controller seam with scripted connectors (`ScriptedConnector`), not a live direct host.
-- line 550, `signing out of github while a direct host is connected leaves that connection and the screen alone`: signed in with
-  tunnels listed and the laptop direct host connected and Online, then `signOut()`. Asserts that the state is the same `Connected`
-  instance, that no `SignedOut` state was ever emitted, that the session is still Online on its one original socket, that
-  `connectedHosts` is still just the laptop, that `hosts.list == NotSignedIn` (tunnel discovery is empty), that the GitHub vault is
-  Absent, that the direct token is intact, and that `afterSignOut` ran 0 times.
-- line 582, `signing out of github with a tunnel host and a direct host connected ends only the tunnel connection`: tunnel and direct
-  both connected, with the tunnel in front. After sign-out the tunnel session is Stopped, the direct session is Online and in front,
-  `connectedHosts == [laptop]`, and the list is NotSignedIn.
+**Display only.** Search still matches a host name only under today's rule (several hosts listed, not grouped by host), whether the
+toggle is on or off. So turning it on never changes which sessions are listed. Example: searching "Mac" on a single-host list
+doesn't suddenly match every row. A test checks that rows, order, groups, counts and facets are identical ON vs OFF across 5 layouts ×
+6 queries × 1 or several hosts. No network calls: the label comes from the `HostRef` the app already holds for every session.
 
-"No process-level failure" is covered the way `runTest` covers it: an uncaught exception in `backgroundScope` (the controller's scope)
-fails the test.
+## Label source per host kind (`HostLabel.of`)
 
-Both tests failed before the fix: the first got `SignedOut(step=Idle, notice=null, offerRevoke=true)`, and the second found the direct
-session `Stopped`. Both pass after it. The existing sign-out tests (no direct host connected: sign-in screen, revoke offer,
-`afterSignOut` runs) still pass unchanged.
+| Host kind | Label |
+|---|---|
+| Tunnel host, named | `TunnelInfo.name`, which DevTunnelsClient sets from the tunnel's label tag, else its name, else its description |
+| Tunnel host, unnamed | the tunnel id (a tunnel has no address. DevTunnelsClient already falls back to the id, and the hosts list shows the same) |
+| Direct host, named | the name it was saved under |
+| Direct host, unnamed | its address's host part (e.g. `192.168.1.20`), the same fallback `addDirectHost`/`editDirectHost` store when saved without a name |
 
-## Totals
+The label is the trimmed name, falling back to the address when blank. `HostSessionEntry(host = …)` now takes its `hostName` from
+`HostLabel.of`. In practice saved names are never blank, so this is the same `HostRef.name` as before, and the hosts sheet and the rows
+agree.
 
-- `:core-ahp:test`: **1,794 tests, 0 failures, 0 errors, 0 skipped** (JVM). The 1,766 public baseline was measured at 26db256 (PR
-  #100). PRs #101–#103 added tests since then, and this change adds 2. I didn't run a separate count at bc37a01.
-- `:app:assembleGithubDebug`: built. I copied `local.properties` (just `sdk.dir`, untracked) into this worktree from a sibling worktree
-  so Gradle could find the SDK.
+## OFF = today's rendering
+
+- The list model with the toggle off equals the model without the new parameter, and the row host labels follow exactly today's rule.
+  `ShowHostOnSessionsTest` checks this across every layout, search and host count. The single-host fallback path (`from()`) is unchanged
+  even with the host label passed in; for example, its host-group heading still reads "This host".
+- The UI only renders anything new under `showHost`: the condensed label is gated on `model.showHost`, and the inbox label on the
+  screen's `showHost`. Instrumented tests check OFF: no host on single-host rows, the host shown on multi-host full rows as before, none on
+  condensed rows, none in the inbox.
+- The only OFF visual change is in Settings itself: the new switch row, and the Display group's tile shapes go from 3 to 4 tiles.
+
+## Tests
+
+- `:core-ahp:test`: **1,809 tests, 0 failures, 0 skipped** (142 suites). The brief's baseline of 1,766 was measured at 26db256; main
+  has gained ~26 tests since (PRs #101–#103), so main runs about 1,792, plus **17 new**:
+  - `UiSettingsShowHostTest` (3): off by default with nothing written; persists on/off across reopen under its fixed key; independent of other choices.
+  - `HostLabelTest` (6): named tunnel, named direct, unnamed direct → address (ws and wss), unnamed tunnel → id, trimming, entry carries label.
+  - `ShowHostOnSessionsTest` (8): off-state equivalence (both build paths), ON single host, ON condensed multi-host incl. unnamed host,
+    host-grouping exception, ON/OFF same sessions/order/groups/counts, search unaffected, inbox carries labels.
+- Instrumented, run on emulator `Medium_Phone_API_36.1`:
+  - `ShowHostOnSessionsUiTest`: **8/8 pass** (drawer OFF single/multi/condensed, ON single/condensed, inbox OFF/ON, Settings switch).
+  - Existing `InboxUiTest`, `NeedsYouUiTest`, `AccessibilityTest`, `SessionFilterSheetTest`: **64/64 pass**.
 
 ## APK
 
-`app/build/outputs/apk/github/debug/app-github-debug.apk`
-sha256 `c330ee31eea5f7322e84154707ef7dc9cf4b361e90734399bd0abc4ba56327ff`
+- `app/build/outputs/apk/github/debug/app-github-debug.apk` (22,026,238 bytes)
+- sha256 `3d6681d3bf24aee825d73d4c5dd3531e2523ceea249397690e4b4ad631122db9`
 
-## Not verified
+## Not done / notes
 
-I haven't checked on a device. The in-app repro (pve2, foil, mac-spike, rig) still needs a manual pass with this APK.
+- No version bump or CHANGELOG entry: this isn't a release PR.
+- iOS gets the setting and the UI through the shared `commonUi`/`core-ahp`, but I didn't build or run it on iOS.
+- The worktree had no `local.properties`. I created one with only `sdk.dir` so Gradle could find the SDK. It is gitignored.
