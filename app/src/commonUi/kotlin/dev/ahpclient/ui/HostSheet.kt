@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ahpclient.app.DirectEntry
+import dev.ahpclient.app.EmptyDiscovery
 import dev.ahpclient.app.HostCatalog
 import dev.ahpclient.app.HostEntry
 import dev.ahpclient.app.HostList
@@ -192,11 +193,7 @@ fun HostSheet(
                 when (val list = catalog.list) {
                     HostList.Loading -> Busy("Looking for hosts…", Modifier.padding(8.dp).testTag("hosts_loading"))
                     is HostList.Failed -> ErrorText(list.message, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("hosts_error"))
-                    HostList.Empty -> Text(
-                        "No VS Code hosts found. In VS Code, turn on Remote Tunnel Access, signed in to the same GitHub account as this app.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("hosts_empty"),
-                    )
+                    HostList.Empty -> EmptyHostsNote(catalog.signedInAs, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     is HostList.Loaded, HostList.NotSignedIn -> {}
                 }
                 if (signInHint) {
@@ -373,6 +370,21 @@ internal fun DirectRow(
                     Icon(AppIcons.Clear, contentDescription = "Remove ${host.name}")
                 }
             }
+        }
+    }
+}
+
+/**
+ * Said when the account's tunnel listing is empty: the conditions a tunnel must meet to be listed, and the account searched when known. It
+ * names conditions rather than a cause, because the app cannot tell the causes apart ([EmptyDiscovery]).
+ */
+@Composable
+private fun EmptyHostsNote(signedInAs: String?, modifier: Modifier = Modifier) {
+    Column(modifier = modifier.semantics(mergeDescendants = true) {}.testTag("hosts_empty"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(EmptyDiscovery.HEADLINE, style = MaterialTheme.typography.bodyMedium)
+        Text(EmptyDiscovery.LEAD, style = MaterialTheme.typography.bodyMedium)
+        EmptyDiscovery.conditions(signedInAs).forEachIndexed { index, line ->
+            Text("•  $line", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("hosts_empty_condition_$index"))
         }
     }
 }

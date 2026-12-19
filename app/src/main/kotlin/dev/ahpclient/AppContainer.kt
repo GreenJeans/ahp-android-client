@@ -171,8 +171,9 @@ class AppContainer(context: Context) {
         val devTunnels = DevTunnelsClient(http, userAgent = "ahp-android-client/$versionName")
         val gateway = TunnelGateway(withWireLog(OkHttpSocketOpener(wsHttp)))
         val clientInfo = Implementation(name = "ahp-android-client", version = versionName)
+        val auth = GitHubDeviceAuth(http)
         AppController(
-            auth = GitHubDeviceAuth(http),
+            auth = auth,
             vault = AndroidTokenVault.create(appContext, ioScope),
             devTunnels = devTunnels,
             lastHost = PrefsLastHostStore(prefs),
@@ -215,6 +216,8 @@ class AppContainer(context: Context) {
             pro = pro,
             billing = billingGateway,
             pushHooks = push,
+            // Asked only when the tunnel list is empty, to say which account was searched.
+            accountLogin = auth::login,
         )
     }
 

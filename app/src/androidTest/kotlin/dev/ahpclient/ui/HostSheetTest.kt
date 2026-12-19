@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ahpclient.app.DirectEntry
+import dev.ahpclient.app.EmptyDiscovery
 import dev.ahpclient.app.HostCatalog
 import dev.ahpclient.app.HostEntry
 import dev.ahpclient.app.HostList
@@ -447,5 +448,28 @@ class HostSheetTest {
         rule.onAllNodesWithTag("hosts_loading").assertCountEquals(0)
         rule.onNodeWithTag("hosts_empty").assertIsDisplayed()
         rule.onNodeWithTag("direct_${laptop.id}").assertIsDisplayed()
+    }
+
+    @Test
+    fun anEmptyListNamesTheConditionsATunnelMustMeetAndNoCause() {
+        catalog = HostCatalog(HostList.Empty)
+        show()
+
+        rule.onNodeWithTag("hosts_empty").assertIsDisplayed()
+        rule.onNodeWithText(EmptyDiscovery.LEAD).assertExists()
+        EmptyDiscovery.conditions(null).forEachIndexed { index, line ->
+            rule.onNodeWithTag("hosts_empty_condition_$index", useUnmergedTree = true).assertTextContains(line, substring = true)
+        }
+        rule.onNodeWithTag("hosts_empty_condition_0", useUnmergedTree = true).assertTextContains("GitHub account that owns the tunnel", substring = true)
+        rule.onNodeWithTag("hosts_empty_condition_1", useUnmergedTree = true).assertTextContains("Remote Tunnel Access", substring = true)
+        rule.onNodeWithText("signed in as", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun anEmptyListSaysWhichAccountItSearchedWhenThatIsKnown() {
+        catalog = HostCatalog(HostList.Empty, signedInAs = "octocat")
+        show()
+
+        rule.onNodeWithTag("hosts_empty_condition_0", useUnmergedTree = true).assertTextContains("You're signed in as octocat.", substring = true)
     }
 }
