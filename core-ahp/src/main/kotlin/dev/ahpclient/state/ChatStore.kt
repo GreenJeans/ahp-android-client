@@ -246,6 +246,13 @@ class ChatStore internal constructor(
         }
     }
 
+    /** The host refused the subscribe (see [SubscribeRefusedException]). [needsSubscribe] is left as it is, so it is tried again; a snapshot clears it. */
+    internal fun markRefused(refusal: SubscribeRefusedException) {
+        platformSynchronized(lock) {
+            _error.value = refusal
+        }
+    }
+
     /** Notes a connection lost while waiting for the snapshot. @return true once that has happened [MAX_INTERRUPTED] times in a row. */
     internal fun noteInterrupted(): Boolean = platformSynchronized(lock) { ++interrupted >= MAX_INTERRUPTED }
 

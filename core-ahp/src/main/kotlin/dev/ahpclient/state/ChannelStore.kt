@@ -37,6 +37,9 @@ internal interface AuxStore {
 
     /** The host's answer for this channel could not be read. The old state, if any, stays; nothing is retried on its own. */
     fun markFailed(cause: Throwable)
+
+    /** The host refused the subscribe (see [SubscribeRefusedException]). Unlike [markFailed] it is tried again; a snapshot clears it. */
+    fun markRefused(refusal: SubscribeRefusedException)
 }
 
 /**
@@ -107,6 +110,11 @@ class ChannelStore<S : Any> internal constructor(
     override fun markFailed(cause: Throwable) {
         needsSubscribe = false
         _error.value = cause
+    }
+
+    @Synchronized
+    override fun markRefused(refusal: SubscribeRefusedException) {
+        _error.value = refusal
     }
 
     private fun applyInOrder(envelope: ActionEnvelope) {

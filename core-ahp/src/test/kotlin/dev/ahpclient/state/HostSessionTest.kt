@@ -293,8 +293,83 @@ class HostSessionTest {
             assertNull(store.error.value)
         }
         assertTrue(corrupt.needsSubscribe, "the corrupt session is skipped, so a later connection or open tries it again")
-        assertNull(corrupt.error.value, "an internal error is not the host saying the session is gone")
         assertTrue(notes.any { "-32603" in it }, "the skip is logged: $notes")
+    }
+
+    @Test
+    fun `a session skipped at restore shows as refused with the host's error code`() = runTest {
+        val skipped = """{"type":"snapshot","snapshots":[]}"""
+        val rig = rig(
+            HostScript(),
+            HostScript(subscribeErrors = mapOf(SESSION_B to -32603), onReconnect = { id -> result(id, skipped) }),
+        ).start()
+        val corrupt = rig.host.openSession(SESSION_B)
+        runCurrent()
+
+        rig.socket.serverCloses(1011)
+        rig.host.awaitState { it is ConnState.Reconnecting }
+        rig.host.awaitState { it == ConnState.Online }
+        runCurrent()
+
+        val refused = assertIs<SubscribeRefusedException>(corrupt.error.value, "the skip is on the store, not silent")
+        assertEquals(SESSION_B, refused.uri)
+        assertEquals(-32603, refused.code)
+        assertTrue(refused.atRestore, "found by the restore sweep, not by an open")
+        assertTrue(corrupt.needsSubscribe, "still skipped, not given up on: a later connection or open tries it again")
+    }
+
+    @Test
+    fun `a later successful subscribe of a refused session clears the refusal`() = runTest {
+        val skipped = """{"type":"snapshot","snapshots":[]}"""
+        val rig = rig(
+            HostScript(),
+            HostScript(subscribeErrors = mapOf(SESSION_B to -32603), onReconnect = { id -> result(id, skipped) }),
+            HostScript(onReconnect = { id -> result(id, skipped) }),
+        ).start()
+        val store = rig.host.openSession(SESSION_B)
+        runCurrent()
+        rig.socket.serverCloses(1011)
+        rig.host.awaitState { it is ConnState.Reconnecting }
+        rig.host.awaitState { it == ConnState.Online }
+        runCurrent()
+        assertIs<SubscribeRefusedException>(store.error.value)
+
+        rig.socket.serverCloses(1011)
+        rig.host.awaitState { it is ConnState.Reconnecting }
+        rig.host.awaitState { it == ConnState.Online }
+        runCurrent()
+
+        assertEquals(3, rig.connector.connects.size)
+        assertNull(store.error.value, "the refusal clears once the host answers the subscribe")
+        assertFalse(store.needsSubscribe)
+        assertNotNull(store.state.value)
+    }
+
+    @Test
+    fun `a session refused when opened is recorded as refused outside the restore`() = runTest {
+        val rig = rig(HostScript(subscribeErrors = mapOf(SESSION_B to -32603))).start()
+
+        val store = rig.host.openSession(SESSION_B)
+        runCurrent()
+
+        val refused = assertIs<SubscribeRefusedException>(store.error.value)
+        assertEquals(-32603, refused.code)
+        assertFalse(refused.atRestore, "an open, not the restore sweep")
+        assertTrue(store.needsSubscribe)
+    }
+
+    @Test
+    fun `a changeset and a chat refused at subscribe are recorded as refused on their stores`() = runTest {
+        val rig = rig(HostScript(subscribeErrors = mapOf(CHANGESET_A to -32000, CHAT_A to -32603))).start()
+
+        val changeset = rig.host.openChangeset(CHANGESET_A)
+        val chat = rig.host.openChat(CHAT_A)
+        runCurrent()
+
+        assertEquals(-32000, assertIs<SubscribeRefusedException>(changeset.error.value).code)
+        assertTrue(changeset.needsSubscribe)
+        assertEquals(-32603, assertIs<SubscribeRefusedException>(chat.error.value).code)
+        assertTrue(chat.needsSubscribe)
     }
 
     @Test

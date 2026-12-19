@@ -383,7 +383,7 @@ class HostSession(
                     if (parked) return@withLock
                     val ahp = current ?: return@withLock
                     restoreChats()
-                    auxNeedingSubscribe().forEach { subscribeIfNeeded(ahp, it) }
+                    auxNeedingSubscribe().forEach { subscribeIfNeeded(ahp, it, restoring = true) }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -425,7 +425,7 @@ class HostSession(
                     if (parked) {
                         platformSynchronized(aux) { aux.values.toList() }.forEach(::parkChannel)
                     } else {
-                        auxNeedingSubscribe().forEach { subscribeIfNeeded(ahp, it) }
+                        auxNeedingSubscribe().forEach { subscribeIfNeeded(ahp, it, restoring = true) }
                     }
                 }
             } catch (e: CancellationException) {
@@ -493,7 +493,7 @@ class HostSession(
             try {
                 subscribeLock.withLock {
                     if (restoring && stayingParked(store)) return@launch
-                    subscribeIfNeeded(current ?: return@launch, store)
+                    subscribeIfNeeded(current ?: return@launch, store, restoring)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -846,8 +846,8 @@ class HostSession(
         }
         refreshCatalog(ahp)
         subscribeLock.withLock {
-            sessionsNeedingSubscribe().forEach { subscribeIfNeeded(ahp, it) }
-            if (!parked) auxNeedingSubscribe().forEach { subscribeIfNeeded(ahp, it) }
+            sessionsNeedingSubscribe().forEach { subscribeIfNeeded(ahp, it, restoring = true) }
+            if (!parked) auxNeedingSubscribe().forEach { subscribeIfNeeded(ahp, it, restoring = true) }
         }
         // The chats are not subscribed here: a long one is slow to arrive, and the connection is not made to wait for it. They are
         // asked for once it is online, so the sessions stay usable while a chat loads, and one slow chat cannot hold the rest hostage.
@@ -934,20 +934,20 @@ class HostSession(
     private fun auxNeedingSubscribe(): List<AuxStore> =
         platformSynchronized(aux) { aux.values.filter { it.needsSubscribe } }
 
-    private suspend fun subscribeIfNeeded(ahp: AhpConnection, store: AuxStore) {
+    private suspend fun subscribeIfNeeded(ahp: AhpConnection, store: AuxStore, restoring: Boolean = false) {
         if (!store.needsSubscribe) return
         try {
             val snapshot = if (store.byHand) ahp.subscribeTerminal(store.uri) else ahp.subscribe(store.uri).snapshot
             snapshot?.let(store::seed)
         } catch (e: AhpException.Rpc) {
-            if (e.code == AhpErrorCodes.SESSION_NOT_FOUND || e.code == AhpErrorCodes.NOT_FOUND) store.markGone() else skipRefused("channel", e)
+            if (e.code == AhpErrorCodes.SESSION_NOT_FOUND || e.code == AhpErrorCodes.NOT_FOUND) store.markGone() else store.markRefused(skipRefused("channel", store.uri, e, restoring))
         } catch (e: AhpException.Protocol) {
             // The host answered, but not in a shape this app can read: say so, rather than wait for ever or fail the connection.
             store.markFailed(e)
         }
     }
 
-    private suspend fun subscribeIfNeeded(ahp: AhpConnection, store: ChatStore) {
+    private suspend fun subscribeIfNeeded(ahp: AhpConnection, store: ChatStore, restoring: Boolean = false) {
         if (!store.needsSubscribe) return
         try {
             // Offered windowed delivery (P9), so a chat too long for one message comes in pieces; a host that declines answers as before.
@@ -961,7 +961,7 @@ class HostSession(
                 ChatSubscription.Windowed -> Unit
             }
         } catch (e: AhpException.Rpc) {
-            if (e.code == AhpErrorCodes.SESSION_NOT_FOUND || e.code == AhpErrorCodes.NOT_FOUND) store.markGone() else skipRefused("chat", e)
+            if (e.code == AhpErrorCodes.SESSION_NOT_FOUND || e.code == AhpErrorCodes.NOT_FOUND) store.markGone() else store.markRefused(skipRefused("chat", store.uri, e, restoring))
         } catch (_: AhpException.Protocol) {
             // The host took the offer with limits this app cannot keep to; it has been told to stop. Retrying asks again.
             store.markNotLoaded(interrupted = false)
@@ -977,7 +977,7 @@ class HostSession(
         }
     }
 
-    private suspend fun subscribeIfNeeded(ahp: AhpConnection, store: SessionStore) {
+    private suspend fun subscribeIfNeeded(ahp: AhpConnection, store: SessionStore, restoring: Boolean = false) {
         if (!store.needsSubscribe) return
         try {
             ahp.subscribe(store.uri).snapshot?.let {
@@ -986,7 +986,7 @@ class HostSession(
                 }
             }
         } catch (e: AhpException.Rpc) {
-            if (e.code == AhpErrorCodes.SESSION_NOT_FOUND) store.markGone() else skipRefused("session", e)
+            if (e.code == AhpErrorCodes.SESSION_NOT_FOUND) store.markGone() else store.markRefused(skipRefused("session", store.uri, e, restoring))
         }
     }
 
@@ -995,9 +995,11 @@ class HostSession(
      * channel is at fault and the connection is fine, so it is skipped rather than rethrown: rethrown, it would end the restore sweep in
      * [attach] and tear the connection down, and the next connection would hit the same channel again, for ever. The store still needs
      * subscribing, so a later connection or open tries it again. Only the code is noted, never the host's message or the address.
+     * @return the refusal for the store's `error`, so the skip shows; [restoring] says the connection's restore sweep found it.
      */
-    private fun skipRefused(kind: String, e: AhpException.Rpc) {
+    private fun skipRefused(kind: String, uri: String, e: AhpException.Rpc, restoring: Boolean): SubscribeRefusedException {
         note("subscribe to a $kind refused with error ${e.code}; skipped")
+        return SubscribeRefusedException(uri, e.code, atRestore = restoring)
     }
 
     private fun route(note: ServerNotification) {
