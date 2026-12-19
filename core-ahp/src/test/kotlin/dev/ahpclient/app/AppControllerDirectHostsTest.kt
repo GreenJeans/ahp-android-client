@@ -85,6 +85,7 @@ class AppControllerDirectHostsTest {
         managed: Set<String> = emptySet(),
         autoConnect: Boolean = false,
         signedIn: Boolean = false,
+        afterSignOut: suspend () -> Unit = {},
         script: () -> HostScript = { HostScript() },
         block: suspend Rig.() -> Unit,
     ) = MockWebServer().use { server ->
@@ -119,6 +120,7 @@ class AppControllerDirectHostsTest {
         val controller = AppController(
             GitHubDeviceAuth(baseUrl = server.url("/").toString()), github, DevTunnelsClient(serviceUrl = server.url("/").toString()), last, tunnelFactory, backgroundScope,
             autoConnect = { autoConnect },
+            afterSignOut = afterSignOut,
             sessionCache = cache,
             directStore = store,
             directVault = directVault,
@@ -541,6 +543,62 @@ class AppControllerDirectHostsTest {
             assertEquals("tok-L", directVault.get(laptop.id)?.reveal())
             controller.useDirectHosts()
             assertEquals(listOf(laptop), controller.hosts.value.direct.map { it.host })
+        }
+    }
+
+    @Test
+    fun `signing out of github while a direct host is connected leaves that connection and the screen alone`() = runTest {
+        var afterSignOutRan = 0
+        withRig(saved = listOf(laptop), tokens = mapOf(laptop.id to "tok-L"), signedIn = true, afterSignOut = { afterSignOutRan++ }) {
+            server.enqueue(MockResponse().setBody(fixture("list-tunnels.json")).addHeader("Content-Type", "application/json"))
+            controller.start()
+            controller.hosts.first { it.list is HostList.Loaded }
+            controller.connect(laptop)
+            val connected = assertIs<AppState.Connected>(state)
+            connected.session.connection.first { it == ConnState.Online }
+            val seen = mutableListOf<AppState>()
+            val watching = backgroundScope.launch { controller.state.collect { seen += it } }
+            runCurrent()
+
+            controller.signOut()
+            runCurrent()
+
+            assertFalse(controller.isSignedIn)
+            assertEquals(VaultLoad.Absent, github.load(), "the GitHub sign-in is forgotten")
+            assertEquals(HostList.NotSignedIn, controller.hosts.value.list, "tunnel discovery shows nothing once signed out")
+            assertSame(connected, state, "the direct host never used the GitHub sign-in, so its screen stays")
+            assertTrue(seen.none { it is AppState.SignedOut }, "the sign-in screen never took over: $seen")
+            assertEquals(ConnState.Online, connected.session.connection.value)
+            assertEquals(1, connectors.single().sockets.size, "the direct connection was never dropped and remade")
+            assertEquals(listOf(laptop.id), controller.connectedHosts.value.map { it.host.id })
+            assertEquals(listOf(laptop), controller.hosts.value.direct.map { it.host })
+            assertEquals("tok-L", directVault.get(laptop.id)?.reveal())
+            assertEquals(0, afterSignOutRan, "background monitoring still has the direct host to watch")
+            watching.cancel()
+        }
+    }
+
+    @Test
+    fun `signing out of github with a tunnel host and a direct host connected ends only the tunnel connection`() = runTest {
+        withRig(saved = listOf(laptop), signedIn = true) {
+            val tunnelSession = connectedToTunnel().session
+            controller.connectHost(HostRef.Direct(laptop))
+            val directSession = controller.connectedHosts.value.first { it.host.id == laptop.id }.session
+            directSession.connection.first { it == ConnState.Online }
+            // The tunnel host in front: signing out must hand the screen to the direct host, not to the sign-in screen.
+            controller.connectHost(HostRef.Tunnel(tunnel("test-tunnel-1")))
+            assertEquals("test-tunnel-1", (state as AppState.Connected).host.id)
+
+            controller.signOut()
+            runCurrent()
+
+            assertEquals(ConnState.Stopped, tunnelSession.connection.value, "the tunnel host was reached through the sign-in")
+            assertEquals(ConnState.Online, directSession.connection.value)
+            val now = assertIs<AppState.Connected>(state)
+            assertSame(directSession, now.session)
+            assertEquals(listOf(laptop.id), controller.connectedHosts.value.map { it.host.id })
+            assertEquals(HostList.NotSignedIn, controller.hosts.value.list)
+            assertFalse(controller.isSignedIn)
         }
     }
 

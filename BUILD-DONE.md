@@ -1,88 +1,74 @@
-# BUILD-DONE: surface restore-skipped sessions
+# BUILD-DONE: GitHub sign-out is link-local
 
-Branch `fix/skipped-session-surfacing`, off public `main` 26db256 (PR #100). Not pushed.
+Branch `fix/github-signout-scope`, off `main` bc37a01 (PR #103). Not pushed.
 
-**Status: DONE, with one verification gap.** `:core-ahp:test` passes (1,766 tests, 0 failures) and `:app:assembleGithubDebug` builds.
-The new instrumented UI tests compile but were **not run**: see "Not verified" below.
+**Status: DONE.** `:core-ahp:test` passes (1,794 tests, 0 failures, 0 skipped), and `:app:assembleGithubDebug` builds.
 
-## Commits
+## Root cause
 
-| Commit | Step |
-|---|---|
-| `63569d1` | Core: `SubscribeRefusedException`, `markRefused` on SessionStore / ChatStore / AuxStore+ChannelStore, wired into all three `subscribeIfNeeded` overloads; 4 unit tests |
-| `828f301` | UI: session and chat screens show the refusal with its code; 4 instrumented tests |
-| (this file) | BUILD-DONE.md |
+`AppController.signOut()` (`core-ahp/src/main/kotlin/dev/ahpclient/app/AppController.kt`, line 1675 before this fix) always called
+`endSignIn(notice = null, offerRevoke = true)`. `endSignIn` (now line 1984) is the full "back to the sign-in screen" teardown:
 
-## Which surface I picked: per-store "unavailable with the error code"
+- line 1992–1994: `allLiveSessions()` → `_connectedHosts = emptyList()` → `stopAndForget()` on **every** live session, direct hosts
+  included;
+- line 2003: `_state` is replaced with `AppState.SignedOut`, so `AppRoot` swaps the whole app for `SignInScreen`. This is the "app
+  died" part. No exception or process kill was involved: it was a deliberate whole-app reset run for a GitHub-only action;
+- then `afterSignOut()` → `monitorSettings.setEnabled(false)` turned off background monitoring, which was still watching the direct
+  hosts.
 
-I didn't add a dismissible notice on the session list. All three stores already have an `error: StateFlow<Throwable?>` that the
-screens render, and their `seed()` already sets `_error = null` on every successful snapshot. So recording the skip there needs
-no new machinery, and clearing it on a later successful subscribe works through the existing path. A list-level notice would have
-needed a new aggregate flow on HostSession plus dismiss state.
+The controller already had the right scoped path. `dropSignInKeepingConnection()` (line 2018) drops the token, the vault, and the tunnel
+sessions, keeps the direct sessions, and moves the focus to a direct host if a tunnel host was in front. But only the refused-sign-in
+paths (`loadHosts` / `launchWatch` on `AuthExpired`) used it. The user's own Sign out never did.
 
-- `SubscribeRefusedException(uri, code, atRestore)` sits next to `SessionGoneException` in `SessionStore.kt`. It keeps only the
-  code, never the host's message, matching the note hook's privacy rule.
-- `markRefused(refusal)` on each store sets `error` and **leaves `needsSubscribe` alone**. I couldn't reuse
-  `AuxStore.markFailed`, the hook PR #100's body named, because it sets `needsSubscribe = false`, which would stop the retry and
-  change the skip's behavior.
-- `skipRefused()` in HostSession still writes the same note (`subscribe to a <kind> refused with error <code>; skipped`) and now
-  also returns the exception for the store. The skip itself is unchanged: no rethrow, connection kept, the store is still tried
-  on the next connection or open.
-- `atRestore`: the overloads take `restoring: Boolean = false`. These callers pass `true`: the `attach` sweep, `restoreChats`
-  (via `subscribeNow(restoring = true)`), `unpark`, and `settleChannels`. Opens (`openSession`, `openAux`, `openChat`) pass false.
+Ruled out: no crash path. The key and cache writes after a vault wipe are caught (`KeystoreSecureBox.seal` recreates the key, and
+`HostSession.saveCatalog` catches everything). The direct-host vault uses its own Keystore alias, so `vault.clear()` doesn't touch
+direct tokens.
 
-### UI
+## Fix (10 lines, `AppController.signOut`)
 
-- SessionScreen and ChatScreen each get a `SubscribeRefusedException` branch (`session_refused` / `chat_refused`): "The host could
-  not open this session (error -32603). It will be tried again on the next connection."
-- The usual restore case has an **earlier copy** of the session or chat on screen, and the screen shows that copy before it ever
-  checks `error`. So the same line also appears above the stale content, adding "What is shown is from before and is not being
-  kept up to date." Without this, the refusal would still be invisible in exactly the case the brief is about.
-- Changeset and terminal screens are unchanged. They already fall through to their generic "could not load (type)" text, and
-  `markRefused` does record the code on their store.
+If any live host is a `HostRef.Direct`, `signOut()` now runs `dropSignInKeepingConnection()` and then `safeClearCache()`. The cache is
+cleared for the same reason `endSignIn` clears it: no tunnel session titles stay on the phone. Then it returns. It doesn't show the
+sign-in screen and doesn't run `afterSignOut`, so monitoring stays on for the direct hosts. With no direct host connected, the behavior
+is unchanged: `endSignIn`, the sign-in screen with the revoke offer, then `afterSignOut`. Auth wasn't redesigned. The fix is in shared
+`core-ahp`, so iOS gets it too.
 
-## Tests
+Trade-offs worth knowing:
+- In the direct-host-kept path, the "revoke on GitHub" offer isn't shown, because that offer lives on the sign-in screen, which no
+  longer takes over.
+- Clearing the one-host session-list cache also drops a direct host's cached list until that host's list next changes. In production
+  the vault wipe has already destroyed the key that blob was sealed with, so this costs nothing beyond what sign-out already cost.
 
-`core-ahp/src/test/.../HostSessionTest.kt`, using `HostScript.subscribeErrors`:
-- `a session skipped at restore shows as refused with the host's error code`: error is `SubscribeRefusedException`, uri and
-  code -32603 recorded, `atRestore` true, `needsSubscribe` still true.
-- `a later successful subscribe of a refused session clears the refusal`: third connection subscribes OK, so error is null,
-  state is seeded, and `needsSubscribe` is false.
-- `a session refused when opened is recorded as refused outside the restore`: `atRestore` false.
-- `a changeset and a chat refused at subscribe are recorded as refused on their stores`.
-- In PR #100's `one session whose subscribe fails with an internal error ...` test, I dropped one assertion,
-  `assertNull(corrupt.error.value)`. It checked that the skip was silent, which is the behavior this change reverses.
+## Regression tests (`core-ahp/src/test/kotlin/dev/ahpclient/app/AppControllerDirectHostsTest.kt`)
 
-All 4 new tests were run before the wiring existed and failed at their `assertIs<SubscribeRefusedException>` line, then passed
-after it.
+These run at the controller seam with scripted connectors (`ScriptedConnector`), not a live direct host.
+- line 550, `signing out of github while a direct host is connected leaves that connection and the screen alone`: signed in with
+  tunnels listed and the laptop direct host connected and Online, then `signOut()`. Asserts that the state is the same `Connected`
+  instance, that no `SignedOut` state was ever emitted, that the session is still Online on its one original socket, that
+  `connectedHosts` is still just the laptop, that `hosts.list == NotSignedIn` (tunnel discovery is empty), that the GitHub vault is
+  Absent, that the direct token is intact, and that `afterSignOut` ran 0 times.
+- line 582, `signing out of github with a tunnel host and a direct host connected ends only the tunnel connection`: tunnel and direct
+  both connected, with the tunnel in front. After sign-out the tunnel session is Stopped, the direct session is Online and in front,
+  `connectedHosts == [laptop]`, and the list is NotSignedIn.
 
-Instrumented (`SessionScreensTest`, `ChatScreenTest`): the refusal shows its code, with nothing loaded and above an earlier copy.
+"No process-level failure" is covered the way `runTest` covers it: an uncaught exception in `backgroundScope` (the controller's scope)
+fails the test.
 
-### Counts
+Both tests failed before the fix: the first got `SignedOut(step=Idle, notice=null, offerRevoke=true)`, and the second found the direct
+session `Stopped`. Both pass after it. The existing sign-out tests (no direct host connected: sign-in screen, revoke offer,
+`afterSignOut` runs) still pass unchanged.
 
-- `:core-ahp:test` on this branch: **1,766 tests, 0 failures.**
-- The brief's baseline of 1,755 is out of date. I ran `:core-ahp:test` on a clean worktree at 26db256 and got **1,762**, so
-  1,766 = 1,762 + 4 new.
-- That baseline run had 3 `AppControllerTest` failures (`HostList$Failed` where `Loaded` was expected), in tests this change
-  doesn't touch. Rerunning the class on the same checkout passed with no changes, so they're flaky, probably timing under load
-  (another Gradle build was running alongside). They passed in the full run on this branch.
-- `:app:assembleGithubDebug` and `:app:compileGithubDebugAndroidTestKotlin`: build OK.
+## Totals
+
+- `:core-ahp:test`: **1,794 tests, 0 failures, 0 errors, 0 skipped** (JVM). The 1,766 public baseline was measured at 26db256 (PR
+  #100). PRs #101–#103 added tests since then, and this change adds 2. I didn't run a separate count at bc37a01.
+- `:app:assembleGithubDebug`: built. I copied `local.properties` (just `sdk.dir`, untracked) into this worktree from a sibling worktree
+  so Gradle could find the SDK.
+
+## APK
+
+`app/build/outputs/apk/github/debug/app-github-debug.apk`
+sha256 `c330ee31eea5f7322e84154707ef7dc9cf4b361e90734399bd0abc4ba56327ff`
 
 ## Not verified
 
-- **The 4 instrumented UI tests were never run, red or green.** `emulator-5554` was in use by another session (it reinstalled
-  `com.greenjeans.ahpclient.test` in the middle of my run, and my run ended in `INSTRUMENTATION_FAILED` even though Gradle reported
-  success). The only other attached device is a physical phone, and running tests there could uninstall the app installed on it,
-  so I didn't touch it. To run them:
-  `./gradlew :app:connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.ahpclient.ui.SessionScreensTest,dev.ahpclient.ui.chat.ChatScreenTest`
-- No check in the real app against a host that answers -32603.
-
-## Notes for the reviewer
-
-- **Wrong path in the brief:** the file is `core-ahp/src/main/kotlin/dev/ahpclient/state/HostSession.kt`, not
-  `core-ahp/src/commonMain/kotlin/dev/ahpclient/core/state/HostSession.kt`.
-- **Side effect, I think a good one:** `WaitingRequests.read` waits for `state != null || error != null`. A refused session now
-  returns null right away instead of waiting for the caller's timeout.
-- `AppController.decideToolCall` / `answerQuestion` wait on `subscribeNeeded` turning false. A refused chat never gets there, so
-  those calls still time out the same way as before. No change.
-- I created `local.properties` (`sdk.dir` only, gitignored) in the worktree so the app would build. It isn't committed.
+I haven't checked on a device. The in-app repro (pve2, foil, mac-spike, rig) still needs a manual pass with this APK.
