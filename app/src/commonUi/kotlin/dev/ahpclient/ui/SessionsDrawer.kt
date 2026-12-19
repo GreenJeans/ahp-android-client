@@ -72,6 +72,7 @@ import com.microsoft.agenthostprotocol.generated.SessionSummary
 import dev.ahpclient.app.HostRef
 import dev.ahpclient.state.ActivityState
 import dev.ahpclient.state.ConnState
+import dev.ahpclient.state.ConnectionTrouble
 import dev.ahpclient.state.HostSessionEntry
 import dev.ahpclient.state.HostTerminalEntry
 import dev.ahpclient.state.NeedsYou
@@ -205,6 +206,7 @@ fun DrawerContent(
                     model = listModel,
                     waitingOnly = waitingOnly,
                     connection = connection,
+                    address = host?.let(ConnectionTrouble::addressOf),
                     stale = stale,
                     selected = selected,
                     selectedChat = selectedChat,
@@ -458,6 +460,8 @@ private fun SessionList(
     model: SessionListModel,
     waitingOnly: Boolean,
     connection: ConnState?,
+    /** Where the host is reached, said under the empty list when the connection keeps failing ([ConnectionTrouble]). */
+    address: String? = null,
     stale: Boolean,
     selected: String?,
     selectedChat: String?,
@@ -519,7 +523,7 @@ private fun SessionList(
                         modifier = Modifier.testTag("empty_list").padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 } else {
-                    EmptyList(model, connection, onResetFilter)
+                    EmptyList(model, connection, onResetFilter, address = address)
                 }
             }
         } else {
@@ -594,7 +598,7 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit, modifier
 }
 
 @Composable
-private fun EmptyList(model: SessionListModel, connection: ConnState?, onResetFilter: () -> Unit) {
+private fun EmptyList(model: SessionListModel, connection: ConnState?, onResetFilter: () -> Unit, address: String? = null) {
     val tag = Modifier.testTag("empty_list").padding(horizontal = 16.dp, vertical = 12.dp)
     if (model.query.isEmpty() && model.hiddenByFilter > 0) {
         Column(modifier = tag, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -620,6 +624,8 @@ private fun EmptyList(model: SessionListModel, connection: ConnState?, onResetFi
         else -> "Loading sessions\u2026"
     }
     if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = tag)
+    // A host that keeps failing to connect says what is being tried and why it failed, not only that sessions are loading.
+    ConnectionTrouble.of(connection, address)?.let { ConnectionTroubleText(it, Modifier.padding(horizontal = 16.dp)) }
 }
 
 /** One session on one or two lines (or a compact single line when [condensed]), plus its collapsible user [SessionRow.subChats] when present. */

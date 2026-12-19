@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.ahpclient.state.ActivityState
 import dev.ahpclient.state.ConnState
+import dev.ahpclient.state.ConnectionTrouble
 import dev.ahpclient.state.label
 
 /** Why the user is looking at this screen, for example an expired sign-in. Announced to TalkBack when it appears. */
@@ -75,16 +76,38 @@ fun describe(connection: ConnState): String = when (connection) {
     is ConnState.Failed -> connection.cause.message ?: "Could not connect (${connection.cause::class.simpleName})."
 }
 
-/** Where the connection stands, as text. A failure is an error; anything short of connected is announced when it changes. */
+/**
+ * Where the connection stands, as text. A failure is an error; anything short of connected is announced when it changes. With an [address],
+ * a connection that has kept failing also says what it is trying to reach and why the last attempt failed ([ConnectionTrouble]).
+ */
 @Composable
-fun ConnectionLine(connection: ConnState, modifier: Modifier = Modifier) {
+fun ConnectionLine(connection: ConnState, modifier: Modifier = Modifier, address: String? = null) {
     if (connection is ConnState.Failed) {
         ErrorText(describe(connection), modifier.testTag("connection_status"))
     } else {
         // Connected is the state nothing needs saying about; every other one is said, politely, when it comes.
         val announced = if (connection == ConnState.Online) Modifier else Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-        Text(describe(connection), style = MaterialTheme.typography.bodyLarge, modifier = modifier.then(announced).testTag("connection_status"))
+        val trouble = ConnectionTrouble.of(connection, address)
+        if (trouble == null) {
+            Text(describe(connection), style = MaterialTheme.typography.bodyLarge, modifier = modifier.then(announced).testTag("connection_status"))
+        } else {
+            Column(modifier = modifier) {
+                Text(describe(connection), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.then(announced).testTag("connection_status"))
+                ConnectionTroubleText(trouble)
+            }
+        }
     }
+}
+
+/** The address and the last error of a connection that keeps failing, under the line that says it is reconnecting. */
+@Composable
+fun ConnectionTroubleText(trouble: String, modifier: Modifier = Modifier) {
+    Text(
+        trouble,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.error,
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("connection_trouble"),
+    )
 }
 
 /**

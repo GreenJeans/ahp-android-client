@@ -472,4 +472,27 @@ class HostSheetTest {
 
         rule.onNodeWithTag("hosts_empty_condition_0", useUnmergedTree = true).assertTextContains("You're signed in as octocat.", substring = true)
     }
+
+    // What OkHttp throws for a port nothing listens on.
+    private val refused = java.net.ConnectException("Failed to connect").apply { initCause(java.net.ConnectException("Connection refused")) }
+
+    @Test
+    fun aConnectionThatKeepsFailingSaysTheAddressItTriesAndTheLastError() {
+        val bare = DirectHost("direct:33333333-cccc", "Desk", "ws://192.168.1.30")
+        show(connected = HostRef.Direct(bare), connection = ConnState.Reconnecting(3, refused))
+
+        rule.onNodeWithTag("connection_trouble", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Can't reach ws://192.168.1.30:9191.", substring = true)
+            .assertTextContains("connection refused", substring = true)
+        rule.onNodeWithTag("connection_status", useUnmergedTree = true).assertTextContains("Reconnecting (attempt 3)", substring = true)
+    }
+
+    @Test
+    fun theFirstFailedAttemptsSayNoMoreThanReconnecting() {
+        show(connected = HostRef.Direct(laptop), connection = ConnState.Reconnecting(2, refused))
+
+        rule.onNodeWithTag("connection_trouble", useUnmergedTree = true).assertDoesNotExist()
+    }
 }
+

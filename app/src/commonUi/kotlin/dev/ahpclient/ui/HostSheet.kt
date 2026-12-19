@@ -57,6 +57,7 @@ import dev.ahpclient.app.HostRef
 import dev.ahpclient.direct.DirectHost
 import dev.ahpclient.direct.HostAddress
 import dev.ahpclient.state.ConnState
+import dev.ahpclient.state.ConnectionTrouble
 import dev.ahpclient.tunnel.DemoAhpHost
 import dev.ahpclient.tunnel.TunnelInfo
 import kotlinx.coroutines.launch
@@ -276,7 +277,7 @@ internal fun ConnectedCard(
                 Icon(AppIcons.Host, contentDescription = null)
                 Column(Modifier.weight(1f)) {
                     Text(host.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (connection != null) ConnectionLine(connection, Modifier.testTag("connection_status"))
+                    if (connection != null) ConnectionLine(connection, address = ConnectionTrouble.addressOf(host))
                     if (shown) Text("Shown now", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.testTag("connected_host_shown"))
                 }
                 TextButton(onClick = onDisconnect, modifier = Modifier.heightIn(min = 48.dp).testTag("disconnect")) { Text("Disconnect") }
