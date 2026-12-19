@@ -46,6 +46,7 @@ import dev.ahpclient.state.DispatchOutcome
 import dev.ahpclient.state.ManageResult
 import dev.ahpclient.state.RelativeTime
 import dev.ahpclient.state.SessionGoneException
+import dev.ahpclient.state.SubscribeRefusedException
 import dev.ahpclient.state.TurnUsage
 import dev.ahpclient.tunnel.TunnelInfo
 import dev.ahpclient.ui.theme.AhpTheme
@@ -702,6 +703,23 @@ class SessionScreensTest {
         showDetail(null, SessionGoneException("ahp-session:/x"))
 
         rule.onNodeWithTag("session_gone").assertTextContains("no longer on the host", substring = true)
+    }
+
+    @Test
+    fun detailSaysTheHostRefusedTheSessionWithItsErrorCode() {
+        showDetail(null, SubscribeRefusedException("ahp-session:/x", -32603, atRestore = true))
+
+        rule.onNodeWithTag("session_refused").assertTextContains("-32603", substring = true)
+        rule.onNodeWithTag("session_refused").assertTextContains("tried again", substring = true)
+    }
+
+    @Test
+    fun detailSaysTheHostRefusedTheSessionAboveAnEarlierCopy() {
+        showDetail(detailState(), SubscribeRefusedException("ahp-session:/x", -32603, atRestore = true))
+
+        rule.onNodeWithTag("session_refused").assertTextContains("-32603", substring = true)
+        rule.onNodeWithTag("session_refused").assertTextContains("not being kept up to date", substring = true)
+        rule.onNodeWithTag("chat_body").assertIsDisplayed()
     }
 
     @Test

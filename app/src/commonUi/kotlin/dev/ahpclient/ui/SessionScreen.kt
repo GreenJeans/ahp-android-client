@@ -52,6 +52,7 @@ import dev.ahpclient.state.LinkTarget
 import dev.ahpclient.state.PullRequest
 import dev.ahpclient.state.SessionDetail
 import dev.ahpclient.state.SessionGoneException
+import dev.ahpclient.state.SubscribeRefusedException
 import dev.ahpclient.state.SessionPhase
 import dev.ahpclient.state.label
 import dev.ahpclient.ui.chat.LinkConfirmDialog
@@ -227,6 +228,10 @@ fun SessionScreen(
             when {
                 error is SessionGoneException -> ErrorText("This session is no longer on the host.", Modifier.padding(24.dp).testTag("session_gone"))
                 detail != null -> {
+                    // What is shown is from an earlier connection; the host refused this one, so say so above it.
+                    if (error is SubscribeRefusedException) {
+                        ErrorText(refusedSessionText(error, stale = true), Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("session_refused"))
+                    }
                     SessionBanners(detail, notice)
                     ChatSwitcherBar(switcher, onSelectChat, onOpen = { showSwitcher = true })
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -238,6 +243,7 @@ fun SessionScreen(
                         }
                     }
                 }
+                error is SubscribeRefusedException -> ErrorText(refusedSessionText(error, stale = false), Modifier.padding(24.dp).testTag("session_refused"))
                 error != null -> ErrorText("Could not load this session (${error::class.simpleName}).", Modifier.padding(24.dp).testTag("detail_error"))
                 else -> Busy("Loading session…", Modifier.padding(24.dp).testTag("detail_loading"))
             }
@@ -641,3 +647,9 @@ private fun Facts(
         }
     }
 }
+
+/** What the session screen says when the host refused to subscribe it; [stale] when an earlier connection's copy is still shown. */
+private fun refusedSessionText(error: SubscribeRefusedException, stale: Boolean): String =
+    "The host could not open this session (error ${error.code}). " +
+        (if (stale) "What is shown is from before and is not being kept up to date. " else "") +
+        "It will be tried again on the next connection."
