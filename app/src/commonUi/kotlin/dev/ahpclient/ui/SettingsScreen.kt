@@ -106,6 +106,8 @@ fun SettingsScreen(
     onTheme: (ThemeMode) -> Unit = {},
     keepAwake: Boolean = false,
     onKeepAwake: (Boolean) -> Unit = {},
+    showHostOnSessions: Boolean = false,
+    onShowHostOnSessions: (Boolean) -> Unit = {},
     quickReplyMode: QuickReplyMode = QuickReplyMode.AUTO,
     onQuickReplyMode: (QuickReplyMode) -> Unit = {},
     nanoStatus: NanoStatus? = null,
@@ -142,11 +144,13 @@ fun SettingsScreen(
         ) {
             HostsSection(signedIn, tokenExpiresAt, renews, onSignIn, onSignOut, direct, onAddHost, onRemoveHost, connectedId, onEditHost, hasToken)
             SectionHeader("Display")
-            TileCard(shape = connectedShape(0, 3)) { TilePadding { ThemeRow(theme, onTheme) } }
+            TileCard(shape = connectedShape(0, 4)) { TilePadding { ThemeRow(theme, onTheme) } }
             Spacer(Modifier.height(Design.Gap))
-            TileCard(shape = connectedShape(1, 3)) { TilePadding { KeepAwakeToggle(keepAwake, onKeepAwake) } }
+            TileCard(shape = connectedShape(1, 4)) { TilePadding { KeepAwakeToggle(keepAwake, onKeepAwake) } }
             Spacer(Modifier.height(Design.Gap))
-            TileCard(shape = connectedShape(2, 3)) {
+            TileCard(shape = connectedShape(2, 4)) { TilePadding { ShowHostOnSessionsToggle(showHostOnSessions, onShowHostOnSessions) } }
+            Spacer(Modifier.height(Design.Gap))
+            TileCard(shape = connectedShape(3, 4)) {
                 TilePadding {
                     QuickReplyRow(
                         mode = quickReplyMode,
@@ -601,6 +605,23 @@ private fun KeepAwakeToggle(on: Boolean, onChange: (Boolean) -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Keep screen on while an agent works", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Switch(checked = on, onCheckedChange = null)
+    }
+}
+
+/** Names the host on every session row, in the side menu and the inbox, so sessions on several hosts can be told apart at a glance. */
+@Composable
+private fun ShowHostOnSessionsToggle(on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
+            .testTag("show_host_toggle"),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Show host on sessions", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         Switch(checked = on, onCheckedChange = null)
     }
 }

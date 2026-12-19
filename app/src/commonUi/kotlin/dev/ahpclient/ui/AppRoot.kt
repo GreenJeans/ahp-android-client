@@ -142,6 +142,7 @@ private fun Shell(
     val textScale by ui.textScale.collectAsStateWithLifecycle()
     val theme by ui.theme.collectAsStateWithLifecycle()
     val keepAwake by ui.keepAwake.collectAsStateWithLifecycle()
+    val showHostOnSessions by ui.showHostOnSessions.collectAsStateWithLifecycle()
     val quickReplyMode by ui.quickReplyMode.collectAsStateWithLifecycle()
     val googleAiConfig by ui.googleAiConfig.collectAsStateWithLifecycle()
     val nanoStatus = quickReplyProvider?.status?.collectAsStateWithLifecycle()?.value
@@ -371,6 +372,7 @@ private fun Shell(
                 selectedChat = open?.chat?.uri,
                 onOpenSubChat = showSubChatOnHost,
                 sessionsSeeded = sessionsSeeded,
+                showHost = showHostOnSessions,
             )
         },
     ) {
@@ -430,6 +432,8 @@ private fun Shell(
                     onTheme = ui::setTheme,
                     keepAwake = keepAwake,
                     onKeepAwake = ui::setKeepAwake,
+                    showHostOnSessions = showHostOnSessions,
+                    onShowHostOnSessions = ui::setShowHostOnSessions,
                     quickReplyMode = quickReplyMode,
                     onQuickReplyMode = ui::setQuickReplyMode,
                     nanoStatus = nanoStatus,
@@ -505,6 +509,7 @@ private fun Shell(
                     onDecide = { chat, call, approve, option -> controller.decideToolCall(chat, call, approve, option) },
                     manage = manageActions,
                     stale = stale,
+                    showHost = showHostOnSessions,
                 )
             }
             Page.NEW_SESSION -> if (manageActions != null) {

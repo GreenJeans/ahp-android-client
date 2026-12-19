@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -73,6 +74,7 @@ import dev.ahpclient.app.HostRef
 import dev.ahpclient.state.ActivityState
 import dev.ahpclient.state.ConnState
 import dev.ahpclient.state.ConnectionTrouble
+import dev.ahpclient.state.HostLabel
 import dev.ahpclient.state.HostSessionEntry
 import dev.ahpclient.state.HostTerminalEntry
 import dev.ahpclient.state.NeedsYou
@@ -140,13 +142,18 @@ fun DrawerContent(
      * [connection] is not online, the needs-you line is not shown at all (F-2).
      */
     sessionsSeeded: Boolean = false,
+    /** "Show host on sessions": every row says which host it is on, not only when several hosts are listed. */
+    showHost: Boolean = false,
 ) {
     val effectiveFilter = remember(filter, showArchived) { filter.copy(showArchived = showArchived) }
-    val model = remember(entries, sessions, effectiveFilter, now, query) {
+    val model = remember(entries, sessions, effectiveFilter, now, query, showHost, host) {
         if (entries.isNotEmpty()) {
-            SessionListModel.fromEntries(SessionCatalog.sortedEntries(entries), effectiveFilter, now, query)
+            SessionListModel.fromEntries(SessionCatalog.sortedEntries(entries), effectiveFilter, now, query, showHost = showHost)
         } else {
-            SessionListModel.from(SessionCatalog.sorted(sessions), showArchived, now, query, filter = effectiveFilter)
+            SessionListModel.from(
+                SessionCatalog.sorted(sessions), showArchived, now, query, filter = effectiveFilter,
+                hostName = host?.let(HostLabel::of), showHost = showHost,
+            )
         }
     }
     // The needs-you line counts [sessions], the connected host's own list: the one the input-needed notifier watches.
@@ -158,10 +165,10 @@ fun DrawerContent(
     val listModel = if (!waitingOnly) {
         model
     } else {
-        remember(sessions, host, effectiveFilter, now, query) {
+        remember(sessions, host, effectiveFilter, now, query, showHost) {
             val waiting = sessions.filter(NeedsYou::isWaiting).map { HostSessionEntry(host = host, summary = it) }
             val unfaceted = effectiveFilter.copy(hostIds = emptySet(), providers = emptySet(), workspaces = emptySet(), initiators = emptySet())
-            SessionListModel.fromEntries(SessionCatalog.sortedEntries(waiting), unfaceted, now, query).copy(filter = effectiveFilter)
+            SessionListModel.fromEntries(SessionCatalog.sortedEntries(waiting), unfaceted, now, query, showHost = showHost).copy(filter = effectiveFilter)
         }
     }
     var filterSheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -550,6 +557,7 @@ private fun SessionList(
                         selectedChat = if (row.resource == selected) selectedChat else null,
                         watched = row.resource in watched,
                         condensed = condensed,
+                        showHostCondensed = model.showHost,
                         subChatsExpanded = subChatsExpanded,
                         onToggleSubChats = {
                             collapsedSubChats = if (row.key in collapsedSubChats) collapsedSubChats - row.key else collapsedSubChats + row.key
@@ -637,6 +645,8 @@ private fun SessionRowItem(
     onOpen: () -> Unit,
     selectedChat: String? = null,
     condensed: Boolean = false,
+    /** Whether a condensed row shows [SessionRow.hostName] too. Only "Show host on sessions" turns this on; a full row always shows it. */
+    showHostCondensed: Boolean = false,
     subChatsExpanded: Boolean = true,
     onToggleSubChats: () -> Unit = {},
     onOpenSubChat: (String) -> Unit = {},
@@ -686,6 +696,16 @@ private fun SessionRowItem(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    row.hostName?.takeIf { showHostCondensed }?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.MiddleEllipsis,
+                            modifier = Modifier.widthIn(max = 120.dp).testTag("row_host"),
+                        )
+                    }
                     row.changes?.let {
                         Text(
                             it.text,
