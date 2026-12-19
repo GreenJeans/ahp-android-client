@@ -940,7 +940,7 @@ class HostSession(
             val snapshot = if (store.byHand) ahp.subscribeTerminal(store.uri) else ahp.subscribe(store.uri).snapshot
             snapshot?.let(store::seed)
         } catch (e: AhpException.Rpc) {
-            if (e.code == AhpErrorCodes.SESSION_NOT_FOUND || e.code == AhpErrorCodes.NOT_FOUND) store.markGone() else throw e
+            if (e.code == AhpErrorCodes.SESSION_NOT_FOUND || e.code == AhpErrorCodes.NOT_FOUND) store.markGone() else skipRefused("channel", e)
         } catch (e: AhpException.Protocol) {
             // The host answered, but not in a shape this app can read: say so, rather than wait for ever or fail the connection.
             store.markFailed(e)
@@ -961,7 +961,7 @@ class HostSession(
                 ChatSubscription.Windowed -> Unit
             }
         } catch (e: AhpException.Rpc) {
-            if (e.code == AhpErrorCodes.SESSION_NOT_FOUND || e.code == AhpErrorCodes.NOT_FOUND) store.markGone() else throw e
+            if (e.code == AhpErrorCodes.SESSION_NOT_FOUND || e.code == AhpErrorCodes.NOT_FOUND) store.markGone() else skipRefused("chat", e)
         } catch (_: AhpException.Protocol) {
             // The host took the offer with limits this app cannot keep to; it has been told to stop. Retrying asks again.
             store.markNotLoaded(interrupted = false)
@@ -986,8 +986,18 @@ class HostSession(
                 }
             }
         } catch (e: AhpException.Rpc) {
-            if (e.code == AhpErrorCodes.SESSION_NOT_FOUND) store.markGone() else throw e
+            if (e.code == AhpErrorCodes.SESSION_NOT_FOUND) store.markGone() else skipRefused("session", e)
         }
+    }
+
+    /**
+     * A subscribe the host answered with an error other than "not found" (a corrupt session answering -32603, say). Only that one
+     * channel is at fault and the connection is fine, so it is skipped rather than rethrown: rethrown, it would end the restore sweep in
+     * [attach] and tear the connection down, and the next connection would hit the same channel again, for ever. The store still needs
+     * subscribing, so a later connection or open tries it again. Only the code is noted, never the host's message or the address.
+     */
+    private fun skipRefused(kind: String, e: AhpException.Rpc) {
+        note("subscribe to a $kind refused with error ${e.code}; skipped")
     }
 
     private fun route(note: ServerNotification) {
