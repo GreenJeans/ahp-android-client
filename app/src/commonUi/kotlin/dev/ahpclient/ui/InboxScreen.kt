@@ -65,6 +65,8 @@ fun InboxScreen(
     manage: ManageActionsUi?,
     modifier: Modifier = Modifier,
     stale: Boolean = false,
+    /** "Show host on sessions": each card says which host its session is on. Off, the cards are as they always were. */
+    showHost: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     var notice by remember { mutableStateOf<String?>(null) }
@@ -93,7 +95,7 @@ fun InboxScreen(
                 if (inbox.waiting.isNotEmpty()) {
                     item(key = "waiting_header") { SectionHeader("Waiting for you", Modifier.testTag("inbox_waiting_header")) }
                     items(inbox.waiting, key = { "w:" + it.row.resource }) { item ->
-                        WaitingCard(item, details[item.row.resource], loaded = details.containsKey(item.row.resource), canDecide, stale, onOpen, onDecide)
+                        WaitingCard(item, details[item.row.resource], loaded = details.containsKey(item.row.resource), canDecide, stale, onOpen, onDecide, showHost)
                     }
                 }
                 if (inbox.finished.isNotEmpty()) {
@@ -123,7 +125,7 @@ fun InboxScreen(
                             }
                         }
                     }
-                    items(inbox.finished, key = { "f:" + it.row.resource }) { item -> FinishedCard(item, manage, stale, onOpen) }
+                    items(inbox.finished, key = { "f:" + it.row.resource }) { item -> FinishedCard(item, manage, stale, onOpen, showHost) }
                 }
             }
         }
@@ -132,9 +134,10 @@ fun InboxScreen(
 
 /** The part of a card that opens the session: the state, the title and when, and what it is waiting for or doing. One item for a screen reader. */
 @Composable
-private fun CardHeader(item: InboxItem, detail: String?, second: String?, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun CardHeader(item: InboxItem, detail: String?, second: String?, onOpen: (String) -> Unit, modifier: Modifier = Modifier, showHost: Boolean = false) {
     val row = item.row
-    val spoken = listOfNotNull(row.title, detail, second, row.whenText.ifEmpty { null }).joinToString(". ")
+    val host = row.hostName?.takeIf { showHost }
+    val spoken = listOfNotNull(row.title, host?.let { "host $it" }, detail, second, row.whenText.ifEmpty { null }).joinToString(". ")
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -147,6 +150,16 @@ private fun CardHeader(item: InboxItem, detail: String?, second: String?, onOpen
             StateMark(row.state, unread = !row.isRead)
             Text(row.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (row.whenText.isNotEmpty()) Text(row.whenText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (host != null) {
+            Text(
+                host,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis,
+                modifier = Modifier.testTag("inbox_host"),
+            )
         }
         if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("inbox_detail"))
         if (second != null) Text(second, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -163,13 +176,14 @@ private fun WaitingCard(
     stale: Boolean,
     onOpen: (String) -> Unit,
     onDecide: suspend (chat: String, toolCallId: String, approve: Boolean, optionId: String?) -> InteractResult,
+    showHost: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var said by remember(item.stamp) { mutableStateOf<String?>(null) }
     val target = read?.approval?.takeIf { canDecide }
     TileCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.testTag("inbox_waiting")) {
-        CardHeader(item, detail = read?.text, second = item.row.subtitle, onOpen = onOpen)
+        CardHeader(item, detail = read?.text, second = item.row.subtitle, onOpen = onOpen, showHost = showHost)
         FlowRow(
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -215,7 +229,7 @@ private fun WaitingCard(
 }
 
 @Composable
-private fun FinishedCard(item: InboxItem, manage: ManageActionsUi?, stale: Boolean, onOpen: (String) -> Unit) {
+private fun FinishedCard(item: InboxItem, manage: ManageActionsUi?, stale: Boolean, onOpen: (String) -> Unit, showHost: Boolean = false) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var problem by remember(item.stamp) { mutableStateOf<String?>(null) }
@@ -223,7 +237,7 @@ private fun FinishedCard(item: InboxItem, manage: ManageActionsUi?, stale: Boole
     val result = if (row.state == ActivityState.ERROR) "Failed" else "Finished"
     val second = listOfNotNull(result, row.subtitle, row.changes?.text).joinToString(" · ")
     TileCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.testTag("inbox_finished")) {
-        CardHeader(item, detail = null, second = second, onOpen = onOpen)
+        CardHeader(item, detail = null, second = second, onOpen = onOpen, showHost = showHost)
         if (manage != null) {
             TextButton(
                 enabled = !busy && !stale,

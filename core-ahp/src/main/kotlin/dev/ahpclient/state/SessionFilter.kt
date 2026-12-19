@@ -63,7 +63,7 @@ data class HostSessionEntry(
     val host: HostRef? = null,
     val summary: SessionSummary,
     val hostId: String? = host?.id,
-    val hostName: String? = host?.name,
+    val hostName: String? = host?.let(HostLabel::of),
 ) {
     constructor(hostId: String?, hostName: String?, session: SessionSummary) : this(
         host = null,

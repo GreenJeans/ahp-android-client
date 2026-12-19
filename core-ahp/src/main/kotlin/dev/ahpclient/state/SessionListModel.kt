@@ -37,7 +37,10 @@ data class SessionRow(
     val branch: String? = null,
     /** Which host this session belongs to, when known. */
     val hostId: String? = null,
-    /** The host's display name, carried when sessions from several hosts are shown together. */
+    /**
+     * The host's label ([HostLabel]), shown on the row. Carried when sessions from several hosts are shown together, and on every row
+     * while "Show host on sessions" is on. Left off rows grouped under their host's heading, which already names it.
+     */
     val hostName: String? = null,
     /** The agent harness / provider id (for example `claude` or `copilotcli`). */
     val provider: String = "",
@@ -89,6 +92,8 @@ data class SessionListModel(
     val availableWorkspaces: List<FilterFacetOption> = emptyList(),
     /** Initiators ("Created In") represented in the unfiltered catalog, with their session counts. */
     val availableInitiators: List<FilterFacetOption> = emptyList(),
+    /** Whether "Show host on sessions" was on: the rows then show [SessionRow.hostName] in every layout, condensed included. */
+    val showHost: Boolean = false,
 ) {
     /** One line for the top of the list, for example "2 need you · 1 working". Empty when nothing is happening. */
     val summary: String
@@ -114,18 +119,27 @@ data class SessionListModel(
             query: String = "",
             filter: SessionFilter = SessionFilter.DEFAULT.copy(showArchived = showArchived),
             zone: ZoneId = systemDefaultZone(),
+            /** The one host's label, used only when [showHost] is on. */
+            hostName: String? = null,
+            showHost: Boolean = false,
         ): SessionListModel = fromEntries(
-            entries = sessions.map { HostSessionEntry(null, it) },
+            entries = sessions.map { HostSessionEntry(null, hostName?.takeIf { showHost }, it) },
             filter = filter.copy(showArchived = showArchived),
             now = now,
             query = query,
             zone = zone,
+            showHost = showHost,
         )
 
         /**
          * Builds the model across one or more connected hosts ([entries]), applying [filter], [query], ordering and grouping.
          *
          * Sessions in [ActivityState.NEEDS_INPUT] are never hidden by archive, external/spawned, done or recent filters.
+         *
+         * [showHost] is "Show host on sessions". When it is off, a row names its host only when several hosts are listed. When it is on,
+         * every row names its host, even with one host. Either way a row grouped under its host's heading does not. The toggle only changes
+         * what is shown: search matches a host's name under the same rule whether it is on or off, so turning it on never changes which
+         * sessions are listed.
          */
         fun fromEntries(
             entries: List<HostSessionEntry>,
@@ -133,6 +147,7 @@ data class SessionListModel(
             now: Instant,
             query: String = "",
             zone: ZoneId = systemDefaultZone(),
+            showHost: Boolean = false,
         ): SessionListModel {
             val hosts = buildHostFacets(entries)
             val multiHost = hosts.size > 1
@@ -173,13 +188,18 @@ data class SessionListModel(
                 true
             }
 
+            val underHostHeading = filter.grouping == SessionGrouping.HOST
+            // The host a row names when the toggle is off, and the one search matches whether it is on or off.
+            val listedHost = { entry: HostSessionEntry -> entry.hostName?.takeIf { multiHost && !underHostHeading } }
+            val searchHosts = HashMap<String, String?>()
             val allRows = filteredEntries.map { entry ->
+                searchHosts[rowKey(entry.hostId, entry.summary.resource)] = listedHost(entry)
                 row(
                     session = entry.summary,
                     now = now,
                     ordering = filter.ordering,
                     hostId = entry.hostId,
-                    hostName = entry.hostName?.takeIf { multiHost && filter.grouping != SessionGrouping.HOST },
+                    hostName = if (showHost) entry.hostName?.takeIf { !underHostHeading } else listedHost(entry),
                     showArchived = filter.showArchived,
                 )
             }
@@ -193,7 +213,7 @@ data class SessionListModel(
                         row.subtitle?.contains(needle, ignoreCase = true) == true ||
                         row.branch?.contains(needle, ignoreCase = true) == true ||
                         row.workspace?.contains(needle, ignoreCase = true) == true ||
-                        row.hostName?.contains(needle, ignoreCase = true) == true ||
+                        searchHosts[row.key]?.contains(needle, ignoreCase = true) == true ||
                         row.subChats.any { it.title.contains(needle, ignoreCase = true) }
                 }
             }
@@ -216,6 +236,7 @@ data class SessionListModel(
                 availableProviders = providers,
                 availableWorkspaces = workspaces,
                 availableInitiators = initiators,
+                showHost = showHost,
             )
         }
 
