@@ -18,6 +18,15 @@ import kotlinx.coroutines.flow.asStateFlow
 class SessionGoneException(val uri: String) : Exception("Session $uri is gone")
 
 /**
+ * The host refused to subscribe [uri] with an error other than "not found" ([code], a JSON-RPC error code such as -32603), so it
+ * was skipped. Unlike the gone exceptions this is not final: the store still needs subscribing, a later connection or open tries
+ * again, and a snapshot clears it. [atRestore] is true when the connection's own restore sweep found it, false for an open. Set
+ * on a [SessionStore], [ChatStore] or [ChannelStore] `error`. Only the code is kept, never the host's message.
+ */
+class SubscribeRefusedException(val uri: String, val code: Int, val atRestore: Boolean) :
+    Exception("Subscribe to $uri refused with error $code")
+
+/**
  * One subscribed session: a snapshot plus the ordered actions after it, folded with the generated `sessionReducer`.
  * Actions that arrive before the snapshot are held and applied once it lands; `serverSeq` is host-wide and strictly
  * increasing, so anything at or below the last applied sequence is a duplicate and is dropped.
@@ -83,6 +92,12 @@ class SessionStore internal constructor(val uri: String) {
     internal fun markGone() {
         needsSubscribe = false
         _error.value = SessionGoneException(uri)
+    }
+
+    /** The host refused the subscribe (see [SubscribeRefusedException]). [needsSubscribe] is left as it is, so it is tried again; a snapshot clears it. */
+    @Synchronized
+    internal fun markRefused(refusal: SubscribeRefusedException) {
+        _error.value = refusal
     }
 
     private fun applyInOrder(envelope: ActionEnvelope) {

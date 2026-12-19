@@ -45,6 +45,7 @@ import dev.ahpclient.state.BackgroundWorkKindView
 import dev.ahpclient.state.BackgroundWorkView
 import dev.ahpclient.state.CanvasView
 import dev.ahpclient.state.ChatGoneException
+import dev.ahpclient.state.SubscribeRefusedException
 import dev.ahpclient.state.ChatNotLoadedException
 import dev.ahpclient.state.ConnState
 import dev.ahpclient.state.InputRequestView
@@ -354,6 +355,21 @@ class ChatScreenTest {
         show(null, error = ChatGoneException("ahp-chat:/x"))
 
         rule.onNodeWithTag("chat_gone").assertIsDisplayed()
+    }
+
+    @Test
+    fun aChatTheHostRefusedSaysSoWithItsErrorCode() {
+        show(null, error = SubscribeRefusedException("ahp-chat:/x", -32603, atRestore = false))
+
+        rule.onNodeWithTag("chat_refused").assertTextContains("-32603", substring = true)
+    }
+
+    @Test
+    fun aChatTheHostRefusedSaysSoAboveAnEarlierTranscript() {
+        show(transcript(rows(1..3)), error = SubscribeRefusedException("ahp-chat:/x", -32603, atRestore = true))
+
+        rule.onNodeWithTag("chat_refused").assertTextContains("not being kept up to date", substring = true)
+        rule.onNodeWithText("message 3").assertIsDisplayed()
     }
 
     @Test

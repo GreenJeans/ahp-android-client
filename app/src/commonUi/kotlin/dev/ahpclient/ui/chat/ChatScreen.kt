@@ -79,6 +79,7 @@ import dev.ahpclient.app.WriteGate
 import dev.ahpclient.state.BackgroundWorkView
 import dev.ahpclient.state.CanvasView
 import dev.ahpclient.state.ChatGoneException
+import dev.ahpclient.state.SubscribeRefusedException
 import dev.ahpclient.state.ChatPlace
 import dev.ahpclient.state.ChatNotLoadedException
 import dev.ahpclient.state.ConnState
@@ -297,6 +298,9 @@ fun ChatPane(
                             NotLoaded(notLoaded, onRetry, stale = false, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                         transcript != null -> {
                             if (notLoaded != null) NotLoaded(notLoaded, onRetry, stale = true, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                            if (error is SubscribeRefusedException) {
+                                ErrorText(refusedChatText(error, stale = true), Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("chat_refused"))
+                            }
                             TranscriptList(
                                 transcript = transcript,
                                 loadingOlder = loadingOlder,
@@ -318,6 +322,7 @@ fun ChatPane(
                                 onViewedLatest = onViewedLatest,
                             )
                         }
+                        error is SubscribeRefusedException -> ErrorText(refusedChatText(error, stale = false), Modifier.padding(horizontal = 16.dp).testTag("chat_refused"))
                         error != null -> ErrorText("Could not load this chat (${error::class.simpleName}).", Modifier.padding(horizontal = 16.dp).testTag("chat_error"))
                         else -> LoadingChat(Modifier.padding(horizontal = 16.dp))
                     }
@@ -899,3 +904,9 @@ private fun OlderRow(loading: Boolean, error: Throwable?, onLoadOlder: () -> Uni
         else -> OutlinedButton(onClick = onLoadOlder, modifier = Modifier.testTag("older_button")) { Text("Load earlier messages") }
     }
 }
+
+/** What the chat screen says when the host refused to subscribe it; [stale] when an earlier copy of the transcript is still shown. */
+private fun refusedChatText(error: SubscribeRefusedException, stale: Boolean): String =
+    "The host could not open this chat (error ${error.code}). " +
+        (if (stale) "What is shown is from before and is not being kept up to date. " else "") +
+        "It will be tried again on the next connection."
