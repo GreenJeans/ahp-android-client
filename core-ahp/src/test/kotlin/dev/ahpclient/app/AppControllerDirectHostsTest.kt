@@ -317,6 +317,39 @@ class AppControllerDirectHostsTest {
     }
 
     @Test
+    fun `the write gate names the consent while the host is read only and clears once it may act`() = runTest {
+        withRig(saved = listOf(laptop, other), allowed = setOf(laptop.id)) {
+            controller.start()
+            awaitHosts()
+
+            controller.connect(other)
+            val connected = assertIs<AppState.Connected>(state)
+            connected.session.connection.first { it == ConnState.Online }
+            assertEquals(WriteGate.CONSENT_OFF, controller.writeGate(connected.session).first())
+            assertEquals(WriteGate.CONSENT_OFF, WriteGatePointer.shown(controller.writeGate(connected.session).first(), connected.session.canInteract.value))
+
+            assertTrue(controller.setInteraction(true))
+            assertNull(controller.writeGate(connected.session).first())
+            connected.session.connection.first { it == ConnState.Online }
+            runCurrent()
+            assertNull(WriteGatePointer.shown(controller.writeGate(connected.session).first(), connected.session.canInteract.value))
+        }
+    }
+
+    @Test
+    fun `the write gate of a session that is not connected is null`() = runTest {
+        withRig(saved = listOf(laptop)) {
+            controller.start()
+            awaitHosts()
+            controller.connect(laptop)
+            val connected = assertIs<AppState.Connected>(state)
+            controller.disconnect()
+            awaitHosts()
+            assertNull(controller.writeGate(connected.session).first())
+        }
+    }
+
+    @Test
     fun `a host that was allowed before connects under that tier`() = runTest {
         withRig(saved = listOf(laptop), allowed = setOf(laptop.id)) {
             controller.start()

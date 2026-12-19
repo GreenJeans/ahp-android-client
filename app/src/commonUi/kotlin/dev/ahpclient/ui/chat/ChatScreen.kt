@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.microsoft.agenthostprotocol.generated.ResourceReadResult
+import dev.ahpclient.app.WriteGate
 import dev.ahpclient.state.BackgroundWorkView
 import dev.ahpclient.state.CanvasView
 import dev.ahpclient.state.ChatGoneException
@@ -144,6 +145,7 @@ fun ChatScreen(
     fromCache: Boolean = false,
     liveTerminal: ((String) -> LiveTerminal?)? = null,
     place: ChatPlaceKeeper? = null,
+    withheld: WriteGate? = null,
 ) {
     ScreenScaffold(
         title = transcript?.title ?: "Chat",
@@ -188,6 +190,7 @@ fun ChatScreen(
             fromCache = fromCache,
             liveTerminal = liveTerminal,
             place = place,
+            withheld = withheld,
         )
     }
 }
@@ -234,6 +237,11 @@ fun ChatPane(
     onSelectChat: ((String) -> Unit)? = null,
     /** Invoked once when the user has viewed the newest message of a finished chat, so the caller can mark it read. */
     onViewedLatest: (() -> Unit)? = null,
+    /**
+     * The gate that keeps this chat's connection read-only, while it is ([WriteGatePointer.shown]); null otherwise. With no [actions], each
+     * control left out (the message box, approve and deny, answering) says this gate and where it opens in its place.
+     */
+    withheld: WriteGate? = null,
 ) {
     // Kept as the text it came from: that survives the app being recreated, and a target is made from it again.
     var pendingRaw by rememberSaveable { mutableStateOf<String?>(null) }
@@ -270,46 +278,49 @@ fun ChatPane(
             // The chat stays composed under a full-screen view, so closing the view finds it exactly where it was (rows laid out
             // afresh grow a frame later and would move it) and the message box keeps its draft. While covered it is hidden from
             // screen readers and tests, and the view's surface takes every touch.
-            Column(modifier = Modifier.fillMaxSize().then(if (openRich != null) Modifier.clearAndSetSemantics {} else Modifier)) {
-                if (connection != ConnState.Online) ConnectionLine(connection, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                // Shown until the host's snapshot replaces the copy, and said plainly, so nobody takes an old reply for a new one.
-                if (fromCache && transcript != null && error == null) {
-                    Text(
-                        "Showing this chat as you last saw it. Updating…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("chat_cached"),
-                    )
-                }
-                when {
-                    error is ChatGoneException -> ErrorText("This chat is no longer on the host.", Modifier.padding(horizontal = 16.dp).testTag("chat_gone"))
-                    notLoaded != null && transcript == null ->
-                        NotLoaded(notLoaded, onRetry, stale = false, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                    transcript != null -> {
-                        if (notLoaded != null) NotLoaded(notLoaded, onRetry, stale = true, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                        TranscriptList(
-                            transcript = transcript,
-                            loadingOlder = loadingOlder,
-                            olderError = olderError,
-                            onLoadOlder = onLoadOlder,
-                            onOpenLink = openLink,
-                            expanded = expanded,
-                            onToggle = onToggle,
-                            actions = actions,
-                            onOpenSubagent = onOpenSubagent,
-                            onOpenTerminal = onOpenTerminal,
-                            allowHostFiles = onReadResource != null,
-                            onOpenRich = { req -> activeRichRequest = req },
-                            modifier = Modifier.weight(1f),
-                            liveTerminal = liveTerminal,
-                            place = place,
-                            turnBranches = turnBranches,
-                            onSelectChat = onSelectChat,
-                            onViewedLatest = onViewedLatest,
+            // Only where nothing can be done: with actions the controls are there, so there is nothing to explain.
+            CompositionLocalProvider(LocalWriteGate provides withheld.takeIf { actions == null }) {
+                Column(modifier = Modifier.fillMaxSize().then(if (openRich != null) Modifier.clearAndSetSemantics {} else Modifier)) {
+                    if (connection != ConnState.Online) ConnectionLine(connection, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                    // Shown until the host's snapshot replaces the copy, and said plainly, so nobody takes an old reply for a new one.
+                    if (fromCache && transcript != null && error == null) {
+                        Text(
+                            "Showing this chat as you last saw it. Updating…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("chat_cached"),
                         )
                     }
-                    error != null -> ErrorText("Could not load this chat (${error::class.simpleName}).", Modifier.padding(horizontal = 16.dp).testTag("chat_error"))
-                    else -> LoadingChat(Modifier.padding(horizontal = 16.dp))
+                    when {
+                        error is ChatGoneException -> ErrorText("This chat is no longer on the host.", Modifier.padding(horizontal = 16.dp).testTag("chat_gone"))
+                        notLoaded != null && transcript == null ->
+                            NotLoaded(notLoaded, onRetry, stale = false, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                        transcript != null -> {
+                            if (notLoaded != null) NotLoaded(notLoaded, onRetry, stale = true, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                            TranscriptList(
+                                transcript = transcript,
+                                loadingOlder = loadingOlder,
+                                olderError = olderError,
+                                onLoadOlder = onLoadOlder,
+                                onOpenLink = openLink,
+                                expanded = expanded,
+                                onToggle = onToggle,
+                                actions = actions,
+                                onOpenSubagent = onOpenSubagent,
+                                onOpenTerminal = onOpenTerminal,
+                                allowHostFiles = onReadResource != null,
+                                onOpenRich = { req -> activeRichRequest = req },
+                                modifier = Modifier.weight(1f),
+                                liveTerminal = liveTerminal,
+                                place = place,
+                                turnBranches = turnBranches,
+                                onSelectChat = onSelectChat,
+                                onViewedLatest = onViewedLatest,
+                            )
+                        }
+                        error != null -> ErrorText("Could not load this chat (${error::class.simpleName}).", Modifier.padding(horizontal = 16.dp).testTag("chat_error"))
+                        else -> LoadingChat(Modifier.padding(horizontal = 16.dp))
+                    }
                 }
             }
             if (openRich != null) {
@@ -490,7 +501,8 @@ private fun TranscriptList(
     val barInset by rememberUpdatedState(if (barShown) barHeightPx else 0)
     val replyTopShown by remember(landmarks, rowOffset) { derivedStateOf { landmarks.replyStart?.let { listState.topShown(it + rowOffset, barInset) } ?: true } }
     var composerHeightPx by remember { mutableStateOf(0) }
-    val composerPadding = if (actions != null) with(LocalDensity.current) { composerHeightPx.toDp() } else 0.dp
+    val withheld = LocalWriteGate.current
+    val composerPadding = if (actions != null || withheld != null) with(LocalDensity.current) { composerHeightPx.toDp() } else 0.dp
     val saveableHolder = rememberSaveableStateHolder()
     Box(modifier = modifier.fillMaxSize()) {
         if (newestFirst.isEmpty() && !shownTranscript.hasOlder) {
@@ -636,6 +648,11 @@ private fun TranscriptList(
                     )
                 }
             }
+        } else if (withheld != null) {
+            WithheldComposer(
+                withheld,
+                Modifier.align(Alignment.BottomCenter).onSizeChanged { if (it.height > 0) composerHeightPx = it.height },
+            )
         }
     }
 }

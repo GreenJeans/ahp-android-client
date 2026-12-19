@@ -8,6 +8,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 
+/** What keeps a host's connections on the READ tier, as [InteractionConsent.withheldBy] decides it. */
+enum class WriteGate {
+    /** This phone cannot run the device check in front of approvals (Android before 11), so acting can never be turned on here. */
+    UNSUPPORTED,
+
+    /** Acting for the user is a Pro feature and Pro is not unlocked. */
+    PRO_LOCKED,
+
+    /** "Act for me" is off for this host. */
+    CONSENT_OFF,
+}
+
 /** The one saved choice: may this app send messages, answers and approvals as the signed-in user. Off until turned on. */
 interface InteractionSettings {
     val enabled: Flow<Boolean>
@@ -56,11 +68,23 @@ class InteractionConsent(
     /** Whether the user has also allowed this app to look after sessions. Never true while [allowed] is false. */
     val managementAllowed: StateFlow<Boolean> = _managementAllowed.asStateFlow()
 
-    /** The tier a new connection should be made under right now. */
+    /** The tier a new connection should be made under right now: READ whenever [withheldBy] names a gate. */
     fun policy(): CapabilityPolicy = when {
-        !entitled() || !_allowed.value -> CapabilityPolicy.READ
+        withheldBy() != null -> CapabilityPolicy.READ
         _managementAllowed.value -> CapabilityPolicy.MANAGE
         else -> CapabilityPolicy.INTERACT
+    }
+
+    /**
+     * Why [policy] is READ right now, or null when it is not. The same decision [policy] makes, so a screen that says why a control is missing
+     * can never disagree with the tier. The first gate that holds is named, in the order the person would have to clear them: a phone that
+     * cannot run the device check, then Pro, then the switch itself.
+     */
+    fun withheldBy(): WriteGate? = when {
+        !supported -> WriteGate.UNSUPPORTED
+        !entitled() -> WriteGate.PRO_LOCKED
+        !_allowed.value -> WriteGate.CONSENT_OFF
+        else -> null
     }
 
     /** Reads the saved choices. An unreadable one counts as off, and so does any choice on a phone that is not [supported] or not [entitled]. */

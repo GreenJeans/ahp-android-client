@@ -87,11 +87,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -206,6 +211,28 @@ class AppController(
 
     /** Whether the user has also allowed this app to look after sessions (mark read, archive, start and remove). Only ever on while [interactionAllowed] is. */
     val managementAllowed: StateFlow<Boolean> = ActiveFlag({ activeConsent.managementAllowed.value }, _state.map { consentOf(it).managementAllowed })
+
+    /**
+     * Why [session]'s host is held to READ, or null when nothing is: [InteractionConsent.withheldBy] of that host's own consent (a direct host's,
+     * or the tunnel hosts' one), followed as Pro and the switch change. Null for a session that is not one of [connectedHosts]. A screen pairs
+     * this with [HostSession.canInteract] ([WriteGatePointer.shown]) so it speaks only while the live connection really is read-only.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun writeGate(session: HostSession): Flow<WriteGate?> =
+        _connectedHosts.map { hosts -> hosts.firstOrNull { it.session === session }?.host }
+            .distinctUntilChanged()
+            .flatMapLatest { host ->
+                if (host == null) {
+                    flowOf(null)
+                } else {
+                    val consent = when (host) {
+                        is HostRef.Direct -> consentFor(host.host)
+                        is HostRef.Tunnel -> interaction
+                    }
+                    combine(pro.unlocked, consent.allowed) { _, _ -> consent.withheldBy() }
+                }
+            }
+            .distinctUntilChanged()
 
     /** What the permissions on the Settings screen apply to: the connected direct host's name, or null for the tunnel hosts. */
     val consentScope: String? get() = ((_state.value as? AppState.Connected)?.host as? HostRef.Direct)?.host?.name

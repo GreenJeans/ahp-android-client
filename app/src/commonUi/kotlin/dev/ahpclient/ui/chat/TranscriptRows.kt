@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import dev.ahpclient.app.WriteGatePointer
 import dev.ahpclient.state.AgentPick
 import dev.ahpclient.state.BranchLinkKind
 import dev.ahpclient.state.InteractMessages
@@ -157,6 +158,8 @@ private fun ItemRow(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.testTag("row_question_note"),
                     )
+                    val gate = LocalWriteGate.current
+                    if (!item.answered && actions == null && gate != null) WithheldPointer(gate, WriteGatePointer.Control.ANSWER)
                 }
             }
         }
@@ -885,7 +888,13 @@ private fun ToolCallBlock(
                 liveTerminal = liveTerminal?.takeIf { item.state == ToolState.RUNNING },
             )
         }
-        if (actions != null && waiting != null) ApprovalButtons(waiting.choices, waiting.toolCallId, waiting.forResult, actions)
+        if (actions != null && waiting != null) {
+            ApprovalButtons(waiting.choices, waiting.toolCallId, waiting.forResult, actions)
+        } else if (actions == null) {
+            // The buttons are left out because the connection is read-only: say which gate, where they would be.
+            val gate = LocalWriteGate.current
+            if (gate != null && PendingApproval.waitingFor(source) != null) WithheldPointer(gate, WriteGatePointer.Control.APPROVE, Modifier.padding(horizontal = 6.dp))
+        }
     }
 }
 

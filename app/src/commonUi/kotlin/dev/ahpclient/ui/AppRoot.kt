@@ -34,6 +34,7 @@ import dev.ahpclient.app.HostCatalog
 import dev.ahpclient.app.HostRef
 import dev.ahpclient.app.OpenChat
 import dev.ahpclient.app.SignInStep
+import dev.ahpclient.app.WriteGatePointer
 import dev.ahpclient.data.UiSettings
 import dev.ahpclient.state.ChangeStats
 import dev.ahpclient.state.ChangesetEntry
@@ -915,6 +916,14 @@ private fun OpenChatView(
     } else {
         null
     }
+    // With no actions on a live, interactive chat because the connection is read-only, the chat says which gate holds them back and where it
+    // opens: the consent's own decision ([AppController.writeGate]), and only while the live connection really cannot act.
+    val writeGate by remember(controller, session) { controller.writeGate(session) }.collectAsStateWithLifecycle(null)
+    val withheld = if (actions == null && !fromCache && connection == ConnState.Online && ChatInteractor.available(chatState, canInteract = true)) {
+        WriteGatePointer.shown(writeGate, canInteract)
+    } else {
+        null
+    }
     // The task from the new-session page is sent once, as soon as the new session's chat can take a message. It is taken first, so a
     // chat that recomposes (or comes back after a dropped connection) never sends it twice; if the host refuses it, it goes back in the box.
     val sendFirst = firstMessage?.takeIf { !screen && actions != null }
@@ -973,6 +982,7 @@ private fun OpenChatView(
             onOpenTerminal = controller::openTerminal,
             onRetry = chat.store::retry,
             backLabel = "Back to chat",
+            withheld = withheld,
             fromCache = fromCache,
             liveTerminal = liveTerminal,
             place = place,
@@ -1018,6 +1028,7 @@ private fun OpenChatView(
             turnBranches = turnBranches,
             onSelectChat = controller::selectChat,
             onViewedLatest = onViewedLatest,
+            withheld = withheld,
             modifier = modifier,
         )
     }
