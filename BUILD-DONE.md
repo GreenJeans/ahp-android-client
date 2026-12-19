@@ -1,88 +1,88 @@
-# BUILD-DONE: surface restore-skipped sessions
+# BUILD-DONE: optional per-session host label
 
-Branch `fix/skipped-session-surfacing`, off public `main` 26db256 (PR #100). Not pushed.
+Branch `feat/session-host-label`, off public `main` bc37a01 (PR #103). Not pushed.
 
-**Status: DONE, with one verification gap.** `:core-ahp:test` passes (1,766 tests, 0 failures) and `:app:assembleGithubDebug` builds.
-The new instrumented UI tests compile but were **not run**: see "Not verified" below.
+**Status: DONE.** `:core-ahp:test` passes (1,809 tests, 0 failures). `:app:assembleGithubDebug` builds. The new instrumented UI
+tests (8) and the existing UI suites for the same screens (64) **were run** on an emulator (API 36.1) and pass.
 
 ## Commits
 
 | Commit | Step |
 |---|---|
-| `63569d1` | Core: `SubscribeRefusedException`, `markRefused` on SessionStore / ChatStore / AuxStore+ChannelStore, wired into all three `subscribeIfNeeded` overloads; 4 unit tests |
-| `828f301` | UI: session and chat screens show the refusal with its code; 4 instrumented tests |
+| `2e2881e` | `HostLabel`, the `show_host_on_sessions` setting, list-model + side-menu + inbox + Settings wiring, 17 unit tests, 8 instrumented tests |
 | (this file) | BUILD-DONE.md |
 
-## Which surface I picked: per-store "unavailable with the error code"
+## The toggle
 
-I didn't add a dismissible notice on the session list. All three stores already have an `error: StateFlow<Throwable?>` that the
-screens render, and their `seed()` already sets `_error = null` on every successful snapshot. So recording the skip there needs
-no new machinery, and clearing it on a later successful subscribe works through the existing path. A list-level notice would have
-needed a new aggregate flow on HostSession plus dismiss state.
+Settings → Display → **"Show host on sessions"**, a switch placed after "Keep screen on". Default **OFF**. It is kept in `UiSettings` under
+the fixed key `show_host_on_sessions`, next to `keep_awake` and the other display choices. It is a plain preference, so Android and iOS
+both get it through the shared `KeyValueStore`. Nothing is written until it is changed.
 
-- `SubscribeRefusedException(uri, code, atRestore)` sits next to `SessionGoneException` in `SessionStore.kt`. It keeps only the
-  code, never the host's message, matching the note hook's privacy rule.
-- `markRefused(refusal)` on each store sets `error` and **leaves `needsSubscribe` alone**. I couldn't reuse
-  `AuxStore.markFailed`, the hook PR #100's body named, because it sets `needsSubscribe = false`, which would stop the retry and
-  change the skip's behavior.
-- `skipRefused()` in HostSession still writes the same note (`subscribe to a <kind> refused with error <code>; skipped`) and now
-  also returns the exception for the store. The skip itself is unchanged: no rethrow, connection kept, the store is still tried
-  on the next connection or open.
-- `atRestore`: the overloads take `restoring: Boolean = false`. These callers pass `true`: the `attach` sweep, `restoreChats`
-  (via `subscribeNow(restoring = true)`), `unpark`, and `settleChannels`. Opens (`openSession`, `openAux`, `openChat`) pass false.
+## Surfaces covered
 
-### UI
+Only two places in the app render session rows: the side menu and the inbox. Both are covered.
 
-- SessionScreen and ChatScreen each get a `SubscribeRefusedException` branch (`session_refused` / `chat_refused`): "The host could
-  not open this session (error -32603). It will be tried again on the next connection."
-- The usual restore case has an **earlier copy** of the session or chat on screen, and the screen shows that copy before it ever
-  checks `error`. So the same line also appears above the stale content, adding "What is shown is from before and is not being
-  kept up to date." Without this, the refusal would still be invisible in exactly the case the brief is about.
-- Changeset and terminal screens are unchanged. They already fall through to their generic "could not load (type)" text, and
-  `markRefused` does record the code on their store.
+| Surface | When ON |
+|---|---|
+| Side menu, main list (every grouping/ordering) | every row shows the host label |
+| Side menu, search results (same list, narrowed) | same |
+| Side menu, "Waiting on you" filter (the needs-you line's filter) | same |
+| Side menu, **condensed** layout | label shown inline after the title (max 120dp, middle-ellipsis). Today condensed rows never show the host |
+| Inbox (the cross-host needs-you aggregate): waiting and finished cards | each card shows its host under the title, and screen readers hear "host X" |
+
+**Single-host lists show it too.** I chose this because it is the simpler, consistent rule: ON means every row says where it runs.
+It also means a row doesn't gain or lose its label when a second host connects or disconnects.
+
+**One exception: rows under a host heading** (grouping = Host). The heading already names the host, and the existing code deliberately
+leaves the label off those rows (`SessionFilterTest` asserts this). I kept that behavior with the toggle ON.
+
+**Display only.** Search still matches a host name only under today's rule (several hosts listed, not grouped by host), whether the
+toggle is on or off. So turning it on never changes which sessions are listed. Example: searching "Mac" on a single-host list
+doesn't suddenly match every row. A test checks that rows, order, groups, counts and facets are identical ON vs OFF across 5 layouts ×
+6 queries × 1 or several hosts. No network calls: the label comes from the `HostRef` the app already holds for every session.
+
+## Label source per host kind (`HostLabel.of`)
+
+| Host kind | Label |
+|---|---|
+| Tunnel host, named | `TunnelInfo.name`, which DevTunnelsClient sets from the tunnel's label tag, else its name, else its description |
+| Tunnel host, unnamed | the tunnel id (a tunnel has no address. DevTunnelsClient already falls back to the id, and the hosts list shows the same) |
+| Direct host, named | the name it was saved under |
+| Direct host, unnamed | its address's host part (e.g. `192.168.1.20`), the same fallback `addDirectHost`/`editDirectHost` store when saved without a name |
+
+The label is the trimmed name, falling back to the address when blank. `HostSessionEntry(host = …)` now takes its `hostName` from
+`HostLabel.of`. In practice saved names are never blank, so this is the same `HostRef.name` as before, and the hosts sheet and the rows
+agree.
+
+## OFF = today's rendering
+
+- The list model with the toggle off equals the model without the new parameter, and the row host labels follow exactly today's rule.
+  `ShowHostOnSessionsTest` checks this across every layout, search and host count. The single-host fallback path (`from()`) is unchanged
+  even with the host label passed in; for example, its host-group heading still reads "This host".
+- The UI only renders anything new under `showHost`: the condensed label is gated on `model.showHost`, and the inbox label on the
+  screen's `showHost`. Instrumented tests check OFF: no host on single-host rows, the host shown on multi-host full rows as before, none on
+  condensed rows, none in the inbox.
+- The only OFF visual change is in Settings itself: the new switch row, and the Display group's tile shapes go from 3 to 4 tiles.
 
 ## Tests
 
-`core-ahp/src/test/.../HostSessionTest.kt`, using `HostScript.subscribeErrors`:
-- `a session skipped at restore shows as refused with the host's error code`: error is `SubscribeRefusedException`, uri and
-  code -32603 recorded, `atRestore` true, `needsSubscribe` still true.
-- `a later successful subscribe of a refused session clears the refusal`: third connection subscribes OK, so error is null,
-  state is seeded, and `needsSubscribe` is false.
-- `a session refused when opened is recorded as refused outside the restore`: `atRestore` false.
-- `a changeset and a chat refused at subscribe are recorded as refused on their stores`.
-- In PR #100's `one session whose subscribe fails with an internal error ...` test, I dropped one assertion,
-  `assertNull(corrupt.error.value)`. It checked that the skip was silent, which is the behavior this change reverses.
+- `:core-ahp:test`: **1,809 tests, 0 failures, 0 skipped** (142 suites). The brief's baseline of 1,766 was measured at 26db256; main
+  has gained ~26 tests since (PRs #101–#103), so main runs about 1,792, plus **17 new**:
+  - `UiSettingsShowHostTest` (3): off by default with nothing written; persists on/off across reopen under its fixed key; independent of other choices.
+  - `HostLabelTest` (6): named tunnel, named direct, unnamed direct → address (ws and wss), unnamed tunnel → id, trimming, entry carries label.
+  - `ShowHostOnSessionsTest` (8): off-state equivalence (both build paths), ON single host, ON condensed multi-host incl. unnamed host,
+    host-grouping exception, ON/OFF same sessions/order/groups/counts, search unaffected, inbox carries labels.
+- Instrumented, run on emulator `Medium_Phone_API_36.1`:
+  - `ShowHostOnSessionsUiTest`: **8/8 pass** (drawer OFF single/multi/condensed, ON single/condensed, inbox OFF/ON, Settings switch).
+  - Existing `InboxUiTest`, `NeedsYouUiTest`, `AccessibilityTest`, `SessionFilterSheetTest`: **64/64 pass**.
 
-All 4 new tests were run before the wiring existed and failed at their `assertIs<SubscribeRefusedException>` line, then passed
-after it.
+## APK
 
-Instrumented (`SessionScreensTest`, `ChatScreenTest`): the refusal shows its code, with nothing loaded and above an earlier copy.
+- `app/build/outputs/apk/github/debug/app-github-debug.apk` (22,026,238 bytes)
+- sha256 `3d6681d3bf24aee825d73d4c5dd3531e2523ceea249397690e4b4ad631122db9`
 
-### Counts
+## Not done / notes
 
-- `:core-ahp:test` on this branch: **1,766 tests, 0 failures.**
-- The brief's baseline of 1,755 is out of date. I ran `:core-ahp:test` on a clean worktree at 26db256 and got **1,762**, so
-  1,766 = 1,762 + 4 new.
-- That baseline run had 3 `AppControllerTest` failures (`HostList$Failed` where `Loaded` was expected), in tests this change
-  doesn't touch. Rerunning the class on the same checkout passed with no changes, so they're flaky, probably timing under load
-  (another Gradle build was running alongside). They passed in the full run on this branch.
-- `:app:assembleGithubDebug` and `:app:compileGithubDebugAndroidTestKotlin`: build OK.
-
-## Not verified
-
-- **The 4 instrumented UI tests were never run, red or green.** `emulator-5554` was in use by another session (it reinstalled
-  `com.greenjeans.ahpclient.test` in the middle of my run, and my run ended in `INSTRUMENTATION_FAILED` even though Gradle reported
-  success). The only other attached device is a physical phone, and running tests there could uninstall the app installed on it,
-  so I didn't touch it. To run them:
-  `./gradlew :app:connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.ahpclient.ui.SessionScreensTest,dev.ahpclient.ui.chat.ChatScreenTest`
-- No check in the real app against a host that answers -32603.
-
-## Notes for the reviewer
-
-- **Wrong path in the brief:** the file is `core-ahp/src/main/kotlin/dev/ahpclient/state/HostSession.kt`, not
-  `core-ahp/src/commonMain/kotlin/dev/ahpclient/core/state/HostSession.kt`.
-- **Side effect, I think a good one:** `WaitingRequests.read` waits for `state != null || error != null`. A refused session now
-  returns null right away instead of waiting for the caller's timeout.
-- `AppController.decideToolCall` / `answerQuestion` wait on `subscribeNeeded` turning false. A refused chat never gets there, so
-  those calls still time out the same way as before. No change.
-- I created `local.properties` (`sdk.dir` only, gitignored) in the worktree so the app would build. It isn't committed.
+- No version bump or CHANGELOG entry: this isn't a release PR.
+- iOS gets the setting and the UI through the shared `commonUi`/`core-ahp`, but I didn't build or run it on iOS.
+- The worktree had no `local.properties`. I created one with only `sdk.dir` so Gradle could find the SDK. It is gitignored.
