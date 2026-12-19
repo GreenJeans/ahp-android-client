@@ -33,11 +33,33 @@ class HostAddressTest {
     }
 
     @Test
-    fun `a scheme that was written is kept and gets that scheme's own port`() {
+    fun `a ws scheme with no port gets ahpd's port, never port 80`() {
+        assertEquals("ws://192.168.1.20:9191", ok("ws://192.168.1.20").url)
+        assertEquals("ws://192.168.1.20:9191", ok("ws://192.168.1.20/").url)
+        assertEquals("ws://127.0.0.1:9191", ok("http://127.0.0.1").url)
+        assertEquals("ws://[::1]:9191", ok("ws://[::1]").url)
+        assertEquals("ws://localhost:${HostAddress.DEFAULT_PORT}", ok("ws://localhost").url)
+        // The same final address as the bare host.
+        assertEquals(ok("192.168.1.20").url, ok("ws://192.168.1.20").url)
+    }
+
+    @Test
+    fun `a wss scheme with no port keeps the web's own port`() {
         assertEquals("wss://agents.example.com", ok("wss://agents.example.com").url)
         assertEquals("wss://agents.example.com", ok("https://agents.example.com/").url)
-        assertEquals("ws://127.0.0.1", ok("http://127.0.0.1").url)
+        assertEquals("wss://192.168.1.20", ok("wss://192.168.1.20").url)
         assertFalse(ok("wss://agents.example.com").cleartext)
+    }
+
+    @Test
+    fun `the final address is offered only when it differs from what was typed`() {
+        assertEquals("ws://192.168.1.20:9191", HostAddress.finalAddress("192.168.1.20"))
+        assertEquals("ws://192.168.1.20:9191", HostAddress.finalAddress("  ws://192.168.1.20 "))
+        assertEquals("ws://192.168.1.20:9187", HostAddress.finalAddress("192.168.1.20:9187"))
+        assertEquals(null, HostAddress.finalAddress("ws://192.168.1.20:9191"))
+        assertEquals(null, HostAddress.finalAddress("wss://agents.example.com"))
+        assertEquals(null, HostAddress.finalAddress("ws://laptop.local"))
+        assertEquals(null, HostAddress.finalAddress(""))
     }
 
     @Test

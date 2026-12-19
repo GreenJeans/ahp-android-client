@@ -433,6 +433,10 @@ private fun HostFormDialog(
                 OutlinedTextField(
                     value = address, onValueChange = { address = it; error = null }, label = { Text("Address") }, singleLine = true,
                     placeholder = { Text("192.168.1.20:${HostAddress.DEFAULT_PORT}") },
+                    // What will be saved and connected to, when that is not exactly what was typed (a bare host gains ws:// and the port).
+                    supportingText = HostAddress.finalAddress(address)?.let { final ->
+                        { Text("Will connect to $final", modifier = Modifier.testTag("add_host_final_address")) }
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth().testTag("add_host_address"),
                 )
