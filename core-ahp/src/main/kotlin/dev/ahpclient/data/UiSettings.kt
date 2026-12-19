@@ -31,7 +31,7 @@ interface KeyValueStore {
 }
 
 /**
- * How the app looks: the text size in chats, the colours, whether the screen stays on while an agent works, quick-reply
+ * How the app looks: the text size in chats, the colours, whether the screen stays on while an agent works, whether session rows name their host, quick-reply
  * suggestion mode, whether long lines wrap in each kind of view, and the saved session-list filter choices. Plain preferences, not secrets; read at once so the first frame
  * already has them.
  */
@@ -39,6 +39,7 @@ class UiSettings(private val prefs: KeyValueStore) {
     private val _textScale = MutableStateFlow(TextScale.clamp(prefs.getFloat(TEXT_SCALE, TextScale.DEFAULT)))
     private val _theme = MutableStateFlow(ThemeMode.of(prefs.getString(THEME, null)))
     private val _keepAwake = MutableStateFlow(prefs.getBoolean(KEEP_AWAKE, false))
+    private val _showHostOnSessions = MutableStateFlow(prefs.getBoolean(SHOW_HOST_ON_SESSIONS, false))
     private val _quickReplyMode = MutableStateFlow(QuickReplyMode.of(prefs.getString(QUICK_REPLY_MODE, null)))
     private val _googleAiConfig = MutableStateFlow(
         run {
@@ -68,6 +69,9 @@ class UiSettings(private val prefs: KeyValueStore) {
     val textScale: StateFlow<Float> = _textScale.asStateFlow()
     val theme: StateFlow<ThemeMode> = _theme.asStateFlow()
     val keepAwake: StateFlow<Boolean> = _keepAwake.asStateFlow()
+
+    /** Whether every session row says which host the session is on ("Show host on sessions"). Off unless the person turns it on. */
+    val showHostOnSessions: StateFlow<Boolean> = _showHostOnSessions.asStateFlow()
     val quickReplyMode: StateFlow<QuickReplyMode> = _quickReplyMode.asStateFlow()
     val googleAiConfig: StateFlow<GoogleAiConfig> = _googleAiConfig.asStateFlow()
     val sessionFilter: StateFlow<SessionFilter> = _sessionFilter.asStateFlow()
@@ -94,6 +98,11 @@ class UiSettings(private val prefs: KeyValueStore) {
     fun setKeepAwake(on: Boolean) {
         _keepAwake.value = on
         prefs.putBoolean(KEEP_AWAKE, on)
+    }
+
+    fun setShowHostOnSessions(on: Boolean) {
+        _showHostOnSessions.value = on
+        prefs.putBoolean(SHOW_HOST_ON_SESSIONS, on)
     }
 
     fun setQuickReplyMode(mode: QuickReplyMode) {
@@ -135,6 +144,7 @@ class UiSettings(private val prefs: KeyValueStore) {
         const val TEXT_SCALE = "text_scale"
         const val THEME = "theme"
         const val KEEP_AWAKE = "keep_awake"
+        const val SHOW_HOST_ON_SESSIONS = "show_host_on_sessions"
         const val QUICK_REPLY_MODE = "quick_reply_mode"
         const val GOOGLE_AI_ENABLED = "google_ai_enabled"
         const val GOOGLE_AI_PROVIDER_KIND = "google_ai_provider_kind"
