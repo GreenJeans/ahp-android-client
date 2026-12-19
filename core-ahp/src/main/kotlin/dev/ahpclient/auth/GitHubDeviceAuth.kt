@@ -61,6 +61,8 @@ class GitHubDeviceAuth(
     private val baseUrl: String = "https://github.com",
     private val clientId: String = DEV_TUNNELS_GITHUB_APP_CLIENT_ID,
     private val now: () -> Instant = ::instantNow,
+    /** GitHub's REST API, asked only for the signed-in account's login ([login]). */
+    private val apiBaseUrl: String = "https://api.github.com",
 ) {
     suspend fun start(): DeviceCode {
         val body = postForm("/login/device/code", mapOf("client_id" to clientId))
@@ -122,6 +124,28 @@ class GitHubDeviceAuth(
         return RefreshResult.Rejected(body.string("error") ?: "unexpected response")
     }
 
+    /**
+     * The login of the account [token] belongs to (`GET /user`), for the screens to say which account the app is signed in as. Null when
+     * GitHub answers with anything but a user (a token it does not take, an error, a body without a login). Throws [IOException] when GitHub
+     * cannot be reached. Reads nothing else of the reply.
+     */
+    suspend fun login(token: Secret): String? {
+        val response = transport.get(
+            url = apiBaseUrl.trimEnd('/') + "/user",
+            headers = mapOf(
+                "Authorization" to "Bearer ${token.reveal()}",
+                "Accept" to "application/vnd.github+json",
+                "User-Agent" to API_USER_AGENT,
+            ),
+        )
+        if (response.code !in 200..299) return null
+        return try {
+            (Json.parseToJsonElement(response.body) as? JsonObject)?.string("login")?.takeIf { it.isNotBlank() }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
     private fun JsonObject.toToken(): GitHubToken = GitHubToken(
         access = Secret(requireString("access_token")),
         refresh = string("refresh_token")?.let(::Secret),
@@ -152,5 +176,8 @@ class GitHubDeviceAuth(
         const val DEFAULT_EXPIRES_SECONDS = 900
         const val DEFAULT_INTERVAL_SECONDS = 5
         const val SLOW_DOWN_STEP_MS = 5_000L
+
+        /** GitHub's API refuses a request with no User-Agent; this names the app and nothing about the person. */
+        const val API_USER_AGENT = "Hostline"
     }
 }

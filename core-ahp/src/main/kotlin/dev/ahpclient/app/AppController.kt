@@ -87,11 +87,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -162,6 +167,11 @@ class AppController(
     private val billing: BillingGateway = UnavailableBillingGateway,
     /** Told before hosts are left for good and when Pro changes, so push registrations can be taken back. The default does nothing. */
     private val pushHooks: HostPushHooks = HostPushHooks.NONE,
+    /**
+     * The GitHub login the sign-in belongs to ([GitHubDeviceAuth.login]), asked only when the tunnel list comes back empty, for the empty
+     * list to say which account it looked in. Null (or a failure) shows no login. The default asks nothing.
+     */
+    private val accountLogin: suspend (Secret) -> String? = { null },
 ) {
     private val _state = MutableStateFlow<AppState>(AppState.Restoring)
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -206,6 +216,28 @@ class AppController(
 
     /** Whether the user has also allowed this app to look after sessions (mark read, archive, start and remove). Only ever on while [interactionAllowed] is. */
     val managementAllowed: StateFlow<Boolean> = ActiveFlag({ activeConsent.managementAllowed.value }, _state.map { consentOf(it).managementAllowed })
+
+    /**
+     * Why [session]'s host is held to READ, or null when nothing is: [InteractionConsent.withheldBy] of that host's own consent (a direct host's,
+     * or the tunnel hosts' one), followed as Pro and the switch change. Null for a session that is not one of [connectedHosts]. A screen pairs
+     * this with [HostSession.canInteract] ([WriteGatePointer.shown]) so it speaks only while the live connection really is read-only.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun writeGate(session: HostSession): Flow<WriteGate?> =
+        _connectedHosts.map { hosts -> hosts.firstOrNull { it.session === session }?.host }
+            .distinctUntilChanged()
+            .flatMapLatest { host ->
+                if (host == null) {
+                    flowOf(null)
+                } else {
+                    val consent = when (host) {
+                        is HostRef.Direct -> consentFor(host.host)
+                        is HostRef.Tunnel -> interaction
+                    }
+                    combine(pro.unlocked, consent.allowed) { _, _ -> consent.withheldBy() }
+                }
+            }
+            .distinctUntilChanged()
 
     /** What the permissions on the Settings screen apply to: the connected direct host's name, or null for the tunnel hosts. */
     val consentScope: String? get() = ((_state.value as? AppState.Connected)?.host as? HostRef.Direct)?.host?.name
@@ -344,6 +376,10 @@ class AppController(
 
     @Volatile
     private var token: GitHubToken? = null
+
+    /** The login of the sign-in held in [token], once asked for ([accountLogin]); cleared with every sign-in and sign-out. Memory only. */
+    @Volatile
+    private var signedInLogin: String? = null
 
     /** One renewal at a time: a refresh token can be used once, so a second caller must see the first one's result, not spend it again. */
     private val renewLock = Mutex()
@@ -1664,6 +1700,7 @@ class AppController(
                     _state.value = AppState.SignedOut(SignInStep.Idle, "Your GitHub sign-in expired. Sign in again.")
                 } else {
                     token = saved
+                    signedInLogin = null
                     // Once per process start: when a last host is saved and autoConnect allows, the first list that loads connects to it.
                     autoConnectPending.set(lastId != null && autoConnect())
                     showHosts()
@@ -1702,6 +1739,7 @@ class AppController(
                 is DeviceFlowResult.Success -> {
                     vault.save(result.token)
                     token = result.token
+                    signedInLogin = null
                     refusedRefresh = null
                     if (_state.value is AppState.Connected) {
                         markLoading(keepList = false)
@@ -1810,7 +1848,7 @@ class AppController(
                 HostCatalog(HostList.NotSignedIn, directEntries(), signInStep = it.signInStep)
             } else {
                 val shown = if (keepList && (it.list is HostList.Loaded || it.list is HostList.Empty)) it.list else HostList.Loading
-                HostCatalog(shown, directEntries(), signedIn.expiresAt, signedIn.refresh != null, autoConnectPending.get())
+                HostCatalog(shown, directEntries(), signedIn.expiresAt, signedIn.refresh != null, autoConnectPending.get(), signedInAs = signedInLogin)
             }
         }
     }
@@ -1819,6 +1857,15 @@ class AppController(
         if (token == null) return
         hostsJob?.cancel()
         hostsJob = scope.launch { loadHosts() }
+    }
+
+    /** The signed-in account's login, or null when it cannot be had: it only adds to what the screen says, so nothing here may fail the load. */
+    private suspend fun lookUpLogin(): String? = try {
+        accountLogin(freshToken().access)?.takeIf { GITHUB_LOGIN.matches(it) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     private suspend fun loadHosts() {
@@ -1832,6 +1879,8 @@ class AppController(
                     null
                 }
                 val hosts = ordered(tunnels, last)
+                // An empty list says which account it looked in, since the wrong account is one of the ways to see nothing.
+                if (hosts.isEmpty() && signedInLogin == null) signedInLogin = lookUpLogin()
                 if (hosts.isEmpty()) HostList.Empty else HostList.Loaded(hosts)
             } catch (e: CancellationException) {
                 throw e
@@ -1859,7 +1908,7 @@ class AppController(
                 // A refresh that fails leaves the list that was on show (it was good a moment ago); only a first load says why it failed.
                 _hosts.update {
                     if (token != null) {
-                        it.copy(list = if (list is HostList.Failed && it.list is HostList.Loaded) it.list else list, direct = direct, autoConnectPending = connectNow)
+                        it.copy(list = if (list is HostList.Failed && it.list is HostList.Loaded) it.list else list, direct = direct, autoConnectPending = connectNow, signedInAs = signedInLogin)
                     } else {
                         it
                     }
@@ -1937,6 +1986,7 @@ class AppController(
         interaction.set(false)
         autoConnectPending.set(false)
         token = null
+        signedInLogin = null
         refusedRefresh = null
         safeClear()
         // The host list stayed tappable while the disk was written, so a connection may have been made meanwhile: it is displaced, and stopped.
@@ -1961,6 +2011,7 @@ class AppController(
         interaction.set(false)
         autoConnectPending.set(false)
         token = null
+        signedInLogin = null
         refusedRefresh = null
         safeClear()
         val tunnels = _connectedHosts.value.filter { it.host is HostRef.Tunnel }
@@ -2032,6 +2083,9 @@ class AppController(
 
     private companion object {
         const val MAX_REMEMBERED_CHATS = 20
+
+        /** What a GitHub login can be (letters, digits and single hyphens, at most 39): anything else is not shown. */
+        val GITHUB_LOGIN = Regex("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 
         /** How long a tapped push notification waits for the sign-in, the connection and the host's own list before giving up. */
         const val PUSH_OPEN_WAIT_MS = 30_000L

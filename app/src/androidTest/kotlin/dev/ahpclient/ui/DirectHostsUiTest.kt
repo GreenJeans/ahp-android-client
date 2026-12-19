@@ -226,6 +226,26 @@ class DirectHostsUiTest {
         assertEquals(9191, HostAddress.DEFAULT_PORT)
     }
 
+    @Test
+    fun theAddFormShowsTheFinalAddressWithTheDefaultPortBeforeSaving() {
+        show()
+
+        rule.onNodeWithTag("add_host").performClick()
+        rule.onNodeWithTag("add_host_final_address", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag("add_host_address").performTextInput("192.168.1.20")
+        rule.onNodeWithTag("add_host_final_address", useUnmergedTree = true).assertTextContains("Will connect to ws://192.168.1.20:9191")
+
+        // A scheme with no port is given the same default port, not the web's port 80.
+        rule.onNodeWithTag("add_host_address").performTextClearance()
+        rule.onNodeWithTag("add_host_address").performTextInput("ws://192.168.1.20")
+        rule.onNodeWithTag("add_host_final_address", useUnmergedTree = true).assertTextContains("Will connect to ws://192.168.1.20:9191")
+
+        // Written exactly as it will be used: nothing more to say.
+        rule.onNodeWithTag("add_host_address").performTextClearance()
+        rule.onNodeWithTag("add_host_address").performTextInput("ws://192.168.1.20:9187")
+        rule.onNodeWithTag("add_host_final_address", useUnmergedTree = true).assertDoesNotExist()
+    }
+
     private data class Edit(val host: DirectHost, val name: String, val address: String, val token: String?)
 
     @Test

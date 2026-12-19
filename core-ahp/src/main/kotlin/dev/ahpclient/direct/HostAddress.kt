@@ -71,9 +71,11 @@ object HostAddress {
             )
         }
         // A bare "host" or "host:port" is how ahpd is usually written down, and its port is not the web's: [DEFAULT_PORT] unless one was given.
+        // So is `ws://host` with no port: ws:// only ever reaches this phone or a private address, which is ahpd listening on its own, never
+        // a web server on port 80. `wss://` with no port keeps the web's 443: that is a host behind a TLS proxy, which is where 443 is right.
         val port = when {
             uri.port != -1 -> uri.port
-            !hasScheme -> DEFAULT_PORT
+            !hasScheme || cleartext -> DEFAULT_PORT
             else -> -1
         }
         if (port != -1 && port !in 1..65_535) return refused("That port is not valid.")
@@ -100,6 +102,16 @@ object HostAddress {
             return loopback || uniqueLocal
         }
         return false
+    }
+
+    /**
+     * The address [input] will be saved and connected as, when that differs from what was typed: a bare host gains `ws://` and
+     * [DEFAULT_PORT], `http://` becomes `ws://`, and so on. Null when the address is refused, or already written exactly as it will be used,
+     * so a form shows it only when it tells the person something they did not type.
+     */
+    fun finalAddress(input: String): String? {
+        val ok = check(input) as? HostAddressCheck.Ok ?: return null
+        return ok.url.takeIf { it != input.trim() }
     }
 
     private fun ipv4(text: String): Pair<Int, Int>? {

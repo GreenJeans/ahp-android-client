@@ -165,4 +165,36 @@ class GitHubDeviceAuthTest {
         assertFalse(rendered.contains("ghr_secret"))
         assertFalse(rendered.contains("dev-code"))
     }
+
+    private fun withApi(block: suspend TestScope.(MockWebServer, GitHubDeviceAuth) -> Unit) = runTest {
+        MockWebServer().use { server ->
+            server.start()
+            val auth = GitHubDeviceAuth(baseUrl = "https://github.invalid", now = { fixedNow }, apiBaseUrl = server.url("/").toString())
+            block(server, auth)
+        }
+    }
+
+    @Test
+    fun `login asks the API who the token belongs to and reads only the login`() = withApi { server, auth ->
+        server.json("""{"login":"octocat","id":1,"name":"The Octocat"}""")
+
+        assertEquals("octocat", auth.login(Secret("ghu_abc")))
+
+        val request = server.takeRequest()
+        assertEquals("/user", request.path)
+        assertEquals("GET", request.method)
+        assertEquals("Bearer ghu_abc", request.getHeader("Authorization"))
+        assertEquals("Hostline", request.getHeader("User-Agent"))
+    }
+
+    @Test
+    fun `login is null when GitHub does not answer with a user`() = withApi { server, auth ->
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"message":"Bad credentials"}"""))
+        server.json("""{"id":1}""")
+        server.json("not json")
+
+        assertNull(auth.login(Secret("x")))
+        assertNull(auth.login(Secret("x")))
+        assertNull(auth.login(Secret("x")))
+    }
 }

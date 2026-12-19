@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ahpclient.app.DirectEntry
+import dev.ahpclient.app.EmptyDiscovery
 import dev.ahpclient.app.HostCatalog
 import dev.ahpclient.app.HostEntry
 import dev.ahpclient.app.HostList
@@ -56,6 +57,7 @@ import dev.ahpclient.app.HostRef
 import dev.ahpclient.direct.DirectHost
 import dev.ahpclient.direct.HostAddress
 import dev.ahpclient.state.ConnState
+import dev.ahpclient.state.ConnectionTrouble
 import dev.ahpclient.tunnel.DemoAhpHost
 import dev.ahpclient.tunnel.TunnelInfo
 import kotlinx.coroutines.launch
@@ -192,11 +194,7 @@ fun HostSheet(
                 when (val list = catalog.list) {
                     HostList.Loading -> Busy("Looking for hosts…", Modifier.padding(8.dp).testTag("hosts_loading"))
                     is HostList.Failed -> ErrorText(list.message, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("hosts_error"))
-                    HostList.Empty -> Text(
-                        "No VS Code hosts found. In VS Code, turn on Remote Tunnel Access, signed in to the same GitHub account as this app.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("hosts_empty"),
-                    )
+                    HostList.Empty -> EmptyHostsNote(catalog.signedInAs, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     is HostList.Loaded, HostList.NotSignedIn -> {}
                 }
                 if (signInHint) {
@@ -279,7 +277,7 @@ internal fun ConnectedCard(
                 Icon(AppIcons.Host, contentDescription = null)
                 Column(Modifier.weight(1f)) {
                     Text(host.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (connection != null) ConnectionLine(connection, Modifier.testTag("connection_status"))
+                    if (connection != null) ConnectionLine(connection, address = ConnectionTrouble.addressOf(host))
                     if (shown) Text("Shown now", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.testTag("connected_host_shown"))
                 }
                 TextButton(onClick = onDisconnect, modifier = Modifier.heightIn(min = 48.dp).testTag("disconnect")) { Text("Disconnect") }
@@ -378,6 +376,21 @@ internal fun DirectRow(
 }
 
 /**
+ * Said when the account's tunnel listing is empty: the conditions a tunnel must meet to be listed, and the account searched when known. It
+ * names conditions rather than a cause, because the app cannot tell the causes apart ([EmptyDiscovery]).
+ */
+@Composable
+private fun EmptyHostsNote(signedInAs: String?, modifier: Modifier = Modifier) {
+    Column(modifier = modifier.semantics(mergeDescendants = true) {}.testTag("hosts_empty"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(EmptyDiscovery.HEADLINE, style = MaterialTheme.typography.bodyMedium)
+        Text(EmptyDiscovery.LEAD, style = MaterialTheme.typography.bodyMedium)
+        EmptyDiscovery.conditions(signedInAs).forEachIndexed { index, line ->
+            Text("•  $line", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("hosts_empty_condition_$index"))
+        }
+    }
+}
+
+/**
  * Asks for a host's address and token. [onAdd] says why it could not be added, or null when it was; the token is never shown, never kept
  * in the saved state of the screen, and is dropped from here as soon as the dialog closes.
  */
@@ -433,6 +446,10 @@ private fun HostFormDialog(
                 OutlinedTextField(
                     value = address, onValueChange = { address = it; error = null }, label = { Text("Address") }, singleLine = true,
                     placeholder = { Text("192.168.1.20:${HostAddress.DEFAULT_PORT}") },
+                    // What will be saved and connected to, when that is not exactly what was typed (a bare host gains ws:// and the port).
+                    supportingText = HostAddress.finalAddress(address)?.let { final ->
+                        { Text("Will connect to $final", modifier = Modifier.testTag("add_host_final_address")) }
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth().testTag("add_host_address"),
                 )

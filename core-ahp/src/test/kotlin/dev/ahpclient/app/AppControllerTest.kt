@@ -199,6 +199,8 @@ class AppControllerTest {
         connectDelayMs: Long = 0,
         /** Where the sessions keep the host list between runs; the controller wipes it at sign-out. Each session reads and writes it under its own host. */
         sessionCache: SessionListCache? = null,
+        /** Who the sign-in belongs to, as the app asks when the tunnel list is empty. */
+        accountLogin: suspend (Secret) -> String? = { null },
         block: suspend Rig.() -> Unit,
     ) = MockWebServer().use { server ->
         server.start()
@@ -228,9 +230,9 @@ class AppControllerTest {
         val tunnels = DevTunnelsClient(serviceUrl = devTunnelsUrl?.invoke(server) ?: server.url("/").toString())
         // With no gate given the controller's own default is used, which is the one a test of the default must see.
         val controller = if (approvalGate == null) {
-            AppController(auth, vault, tunnels, lastHost, factory, backgroundScope, now, interaction, autoConnect = autoConnect, afterSignOut = afterSignOut, sessionCache = sessionCache)
+            AppController(auth, vault, tunnels, lastHost, factory, backgroundScope, now, interaction, autoConnect = autoConnect, afterSignOut = afterSignOut, sessionCache = sessionCache, accountLogin = accountLogin)
         } else {
-            AppController(auth, vault, tunnels, lastHost, factory, backgroundScope, now, interaction, approvalGate, autoConnect = autoConnect, afterSignOut = afterSignOut, sessionCache = sessionCache)
+            AppController(auth, vault, tunnels, lastHost, factory, backgroundScope, now, interaction, approvalGate, autoConnect = autoConnect, afterSignOut = afterSignOut, sessionCache = sessionCache, accountLogin = accountLogin)
         }
         val built = Rig(server, controller, vault, box, store, lastHost, seen, created, connectors, interaction)
         rig = built
@@ -312,6 +314,58 @@ class AppControllerTest {
             controller.start()
 
             assertEquals(HostList.Empty, awaitHosts())
+        }
+    }
+
+    @Test
+    fun `an empty host list says which account it searched`() = runTest {
+        val asked = mutableListOf<String>()
+        withRig(accountLogin = { asked += it.reveal(); "octocat" }) {
+            vault.save(savedToken)
+            server.json("""{"value":[]}""")
+
+            controller.start()
+
+            assertEquals(HostList.Empty, awaitHosts())
+            assertEquals("octocat", controller.hosts.value.signedInAs)
+            assertEquals(listOf("ghu_saved"), asked)
+
+            controller.signOut()
+            runCurrent()
+            assertNull(controller.hosts.value.signedInAs)
+        }
+    }
+
+    @Test
+    fun `a list with hosts never asks who the account is`() = runTest {
+        var asked = 0
+        withRig(accountLogin = { asked++; "octocat" }) {
+            vault.save(savedToken)
+            server.json(fixture("list-tunnels.json"))
+
+            controller.start()
+            awaitHosts()
+
+            assertEquals(0, asked)
+            assertNull(controller.hosts.value.signedInAs)
+        }
+    }
+
+    @Test
+    fun `an account that cannot be looked up, or an odd login, leaves the empty list without one`() = runTest {
+        withRig(accountLogin = { throw java.io.IOException("offline") }) {
+            vault.save(savedToken)
+            server.json("""{"value":[]}""")
+            controller.start()
+            assertEquals(HostList.Empty, awaitHosts())
+            assertNull(controller.hosts.value.signedInAs)
+        }
+        withRig(accountLogin = { "<b>not a login</b>" }) {
+            vault.save(savedToken)
+            server.json("""{"value":[]}""")
+            controller.start()
+            assertEquals(HostList.Empty, awaitHosts())
+            assertNull(controller.hosts.value.signedInAs)
         }
     }
 

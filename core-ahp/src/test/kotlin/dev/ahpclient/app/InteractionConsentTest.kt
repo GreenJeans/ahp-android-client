@@ -367,4 +367,38 @@ class InteractionConsentTest {
         assertTrue(consent.managementAllowed.value)
         assertSame(CapabilityPolicy.MANAGE, consent.policy())
     }
+
+    @Test
+    fun `withheldBy names the gate that makes the tier read, and nothing once it may act`() = runTest {
+        var pro = false
+        val i = FakeInteractionSettings(saved = true)
+        val consent = InteractionConsent(i, supported = true, entitled = { pro })
+        consent.load()
+        assertEquals(WriteGate.PRO_LOCKED, consent.withheldBy())
+        assertSame(CapabilityPolicy.READ, consent.policy())
+
+        pro = true
+        consent.restoreEntitlement()
+        assertEquals(null, consent.withheldBy())
+        assertSame(CapabilityPolicy.INTERACT, consent.policy())
+
+        consent.set(false)
+        assertEquals(WriteGate.CONSENT_OFF, consent.withheldBy())
+        assertSame(CapabilityPolicy.READ, consent.policy())
+    }
+
+    @Test
+    fun `a phone that cannot run the device check is named before Pro or the switch`() = runTest {
+        val consent = InteractionConsent(FakeInteractionSettings(saved = true), supported = false, entitled = { false })
+        consent.load()
+        assertEquals(WriteGate.UNSUPPORTED, consent.withheldBy())
+        assertSame(CapabilityPolicy.READ, consent.policy())
+    }
+
+    @Test
+    fun `Pro is named before the switch, so the first thing to clear comes first`() = runTest {
+        val consent = InteractionConsent(FakeInteractionSettings(saved = false), supported = true, entitled = { false })
+        consent.load()
+        assertEquals(WriteGate.PRO_LOCKED, consent.withheldBy())
+    }
 }

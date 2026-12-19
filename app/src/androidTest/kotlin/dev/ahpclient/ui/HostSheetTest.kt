@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ahpclient.app.DirectEntry
+import dev.ahpclient.app.EmptyDiscovery
 import dev.ahpclient.app.HostCatalog
 import dev.ahpclient.app.HostEntry
 import dev.ahpclient.app.HostList
@@ -448,4 +449,50 @@ class HostSheetTest {
         rule.onNodeWithTag("hosts_empty").assertIsDisplayed()
         rule.onNodeWithTag("direct_${laptop.id}").assertIsDisplayed()
     }
+
+    @Test
+    fun anEmptyListNamesTheConditionsATunnelMustMeetAndNoCause() {
+        catalog = HostCatalog(HostList.Empty)
+        show()
+
+        rule.onNodeWithTag("hosts_empty").assertIsDisplayed()
+        rule.onNodeWithText(EmptyDiscovery.LEAD).assertExists()
+        EmptyDiscovery.conditions(null).forEachIndexed { index, line ->
+            rule.onNodeWithTag("hosts_empty_condition_$index", useUnmergedTree = true).assertTextContains(line, substring = true)
+        }
+        rule.onNodeWithTag("hosts_empty_condition_0", useUnmergedTree = true).assertTextContains("GitHub account that owns the tunnel", substring = true)
+        rule.onNodeWithTag("hosts_empty_condition_1", useUnmergedTree = true).assertTextContains("Remote Tunnel Access", substring = true)
+        rule.onNodeWithText("signed in as", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun anEmptyListSaysWhichAccountItSearchedWhenThatIsKnown() {
+        catalog = HostCatalog(HostList.Empty, signedInAs = "octocat")
+        show()
+
+        rule.onNodeWithTag("hosts_empty_condition_0", useUnmergedTree = true).assertTextContains("You're signed in as octocat.", substring = true)
+    }
+
+    // What OkHttp throws for a port nothing listens on.
+    private val refused = java.net.ConnectException("Failed to connect").apply { initCause(java.net.ConnectException("Connection refused")) }
+
+    @Test
+    fun aConnectionThatKeepsFailingSaysTheAddressItTriesAndTheLastError() {
+        val bare = DirectHost("direct:33333333-cccc", "Desk", "ws://192.168.1.30")
+        show(connected = HostRef.Direct(bare), connection = ConnState.Reconnecting(3, refused))
+
+        rule.onNodeWithTag("connection_trouble", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Can't reach ws://192.168.1.30:9191.", substring = true)
+            .assertTextContains("connection refused", substring = true)
+        rule.onNodeWithTag("connection_status", useUnmergedTree = true).assertTextContains("Reconnecting (attempt 3)", substring = true)
+    }
+
+    @Test
+    fun theFirstFailedAttemptsSayNoMoreThanReconnecting() {
+        show(connected = HostRef.Direct(laptop), connection = ConnState.Reconnecting(2, refused))
+
+        rule.onNodeWithTag("connection_trouble", useUnmergedTree = true).assertDoesNotExist()
+    }
 }
+

@@ -232,8 +232,9 @@ class IosAppContainer(
         val devTunnels = DevTunnelsClient(http, userAgent = "ahp-ios-client/$versionName")
         val gateway = TunnelGateway(withWireLog(IosSocketOpener()))
         val clientInfo = Implementation(name = "ahp-ios-client", version = versionName)
+        val auth = GitHubDeviceAuth(http)
         AppController(
-            auth = GitHubDeviceAuth(http),
+            auth = auth,
             vault = tokenVault,
             devTunnels = devTunnels,
             lastHost = PrefsLastHostStore(prefs),
@@ -280,6 +281,8 @@ class IosAppContainer(
             pro = pro,
             billing = billingGateway,
             pushHooks = push,
+            // Asked only when the tunnel list is empty, to say which account was searched.
+            accountLogin = auth::login,
         )
     }
 

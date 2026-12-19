@@ -118,6 +118,8 @@ data class HostCatalog(
     val renews: Boolean = false,
     val autoConnectPending: Boolean = false,
     val signInStep: SignInStep = SignInStep.Idle,
+    /** The GitHub login of the sign-in, once known; asked for only when [list] is [HostList.Empty], so that state can say which account it searched. */
+    val signedInAs: String? = null,
 )
 
 /** What the app is showing, as one value. Screens are a pure function of this. */
