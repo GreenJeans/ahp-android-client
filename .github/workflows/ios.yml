@@ -9,16 +9,16 @@
 #     CI-held signing identity, then export an .ipa as a workflow artifact
 #     or upload to TestFlight when `upload` is true.
 #
-# Signing model: the Apple Distribution identity (cert + key, exported
-# from the work Mac's keychain by the #521 harvest) is imported into a
-# throwaway CI keychain; the App Store provisioning profile is installed
-# from secrets; provisioning updates and the upload authenticate with an
-# App Store Connect API key (Admin role — App Manager keys cannot use
-# the distribution certificate). Repo secrets consumed (names only —
-# values are set by the harvest, never in chat or in this file):
-#   ASC_API_KEY_ID, ASC_API_ISSUER_ID, ASC_API_KEY_P8_BASE64,
-#   IOS_DIST_CERT_P12_BASE64, IOS_DIST_CERT_PASSWORD,
-#   IOS_APPSTORE_PROFILE_BASE64
+# Signing model: Xcode cloud signing. The work Mac's keychain holds
+# only an Apple Development identity (verified first-hand by the #521
+# harvest) — there is no local Distribution cert to export, because the
+# releases to date signed with the Xcode cloud-managed distribution
+# certificate. CI does the same: automatic signing with
+# -allowProvisioningUpdates, authenticated by an App Store Connect API
+# key with the Admin role (App Manager keys cannot use the cloud
+# distribution certificate). Repo secrets consumed (names only — the
+# .p8 is harvested from the Mac, never through chat or this file):
+#   ASC_API_KEY_ID, ASC_API_ISSUER_ID, ASC_API_KEY_P8_BASE64
 # The local route (tools/ios-testflight.sh from a Mac with Xcode signed
 # in) keeps working unchanged.
 
@@ -97,14 +97,9 @@ jobs:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
-          IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
-          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
-          IOS_APPSTORE_PROFILE_BASE64: ${{ secrets.IOS_APPSTORE_PROFILE_BASE64 }}
         run: |
           missing=0
-          for v in ASC_API_KEY_ID ASC_API_ISSUER_ID ASC_API_KEY_P8_BASE64 \
-                   IOS_DIST_CERT_P12_BASE64 IOS_DIST_CERT_PASSWORD \
-                   IOS_APPSTORE_PROFILE_BASE64; do
+          for v in ASC_API_KEY_ID ASC_API_ISSUER_ID ASC_API_KEY_P8_BASE64; do
             if [ -z "${!v}" ]; then echo "::error::repo secret $v is not set"; missing=1; fi
           done
           if [ "${{ inputs.upload }}" = "true" ] && [ -z "${{ inputs.build_number }}" ]; then
@@ -122,37 +117,6 @@ jobs:
           echo "$ASC_API_KEY_P8_BASE64" | base64 --decode \
             > ~/.appstoreconnect/private_keys/AuthKey_$ASC_API_KEY_ID.p8
           chmod 600 ~/.appstoreconnect/private_keys/AuthKey_$ASC_API_KEY_ID.p8
-
-      - name: Import the distribution identity into a throwaway keychain
-        env:
-          IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
-          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
-        run: |
-          KEYCHAIN="$RUNNER_TEMP/ci-signing.keychain-db"
-          KC_PASSWORD="$(uuidgen)"
-          echo "$IOS_DIST_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/dist.p12"
-          security create-keychain -p "$KC_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$KC_PASSWORD" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/dist.p12" -P "$IOS_DIST_CERT_PASSWORD" \
-            -A -t cert -f pkcs12 -k "$KEYCHAIN"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: \
-            -s -k "$KC_PASSWORD" "$KEYCHAIN"
-          security list-keychains -d user -s "$KEYCHAIN" \
-            $(security list-keychains -d user | sed 's/"//g')
-          rm -f "$RUNNER_TEMP/dist.p12"
-
-      - name: Install the App Store provisioning profile
-        env:
-          IOS_APPSTORE_PROFILE_BASE64: ${{ secrets.IOS_APPSTORE_PROFILE_BASE64 }}
-        run: |
-          PROFILE="$RUNNER_TEMP/profile.mobileprovision"
-          echo "$IOS_APPSTORE_PROFILE_BASE64" | base64 --decode > "$PROFILE"
-          security cms -D -i "$PROFILE" > "$RUNNER_TEMP/profile.plist"
-          UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/profile.plist")"
-          mkdir -p ~/Library/MobileDevice/"Provisioning Profiles"
-          cp "$PROFILE" ~/Library/MobileDevice/"Provisioning Profiles/$UUID.mobileprovision"
-          echo "Installed profile $UUID"
 
       - name: Archive (signed, automatic signing with API-key provisioning)
         env:
