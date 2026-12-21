@@ -184,6 +184,10 @@ fun GitHubSignInDialog(
     onCancel: () -> Unit,
     onOpenGitHub: (String) -> Unit,
     onCopyCode: (String) -> Unit,
+    /** The title; another account's sign-in says so. */
+    title: String = "Sign in with GitHub",
+    /** Said under the code while it waits, when given: how to sign in as another account. */
+    note: String? = null,
 ) {
     if (step is SignInStep.Idle) return
     val canOpen = (step as? SignInStep.AwaitingApproval)?.let { SafeLinks.isSafeVerificationUri(it.verificationUri) } == true
@@ -194,7 +198,7 @@ fun GitHubSignInDialog(
             Text(
                 when (step) {
                     is SignInStep.AwaitingApproval -> "Enter this code on GitHub"
-                    else -> "Sign in with GitHub"
+                    else -> title
                 },
             )
         },
@@ -225,6 +229,7 @@ fun GitHubSignInDialog(
                                 Button(onClick = { onOpenGitHub(step.verificationUri) }, modifier = Modifier.heightIn(min = 48.dp).testTag("open_github")) { Text("Open GitHub") }
                             }
                         }
+                        if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("sign_in_note"))
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         Text(
                             "Waiting for approval. The code expires at ${formatShortTime(step.expiresAt, systemDefaultZone(), defaultLocale())}.",

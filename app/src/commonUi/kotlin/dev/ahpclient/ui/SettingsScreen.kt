@@ -47,6 +47,7 @@ import dev.ahpclient.ai.NanoStatus
 import dev.ahpclient.app.BillingResult
 import dev.ahpclient.push.PushToggleView
 import dev.ahpclient.app.DirectEntry
+import dev.ahpclient.app.GitHubAccountView
 import dev.ahpclient.direct.DirectHost
 import dev.ahpclient.state.AiProviderKind
 import dev.ahpclient.state.GoogleAiConfig
@@ -77,6 +78,16 @@ fun SettingsScreen(
     /** Null where a sign-in cannot be started from (with a host connected): the section then says so in place of the button. */
     onSignIn: (() -> Unit)? = null,
     onSignOut: () -> Unit = {},
+    /** Every GitHub account held, once there is more than one ([dev.ahpclient.app.HostCatalog.accounts]); empty shows the single sign-in as before. */
+    accounts: List<GitHubAccountView> = emptyList(),
+    /** How many accounts may be held; "Add another account" is offered while fewer are. */
+    maxAccounts: Int = 2,
+    /** Starts another account's sign-in (also how a signed-out account is signed in again). Null hides it. */
+    onAddAccount: (() -> Unit)? = null,
+    /** Signs one account out, by login, leaving the others signed in. */
+    onSignOutAccount: (String?) -> Unit = {},
+    /** Forgets one account, by login, and its hosts. */
+    onRemoveAccount: (String?) -> Unit = {},
     /** The hosts added by address, with a way to remove each; all of them, whether or not one is connected. */
     direct: List<DirectEntry> = emptyList(),
     /** Adds a host: returns why it could not be added, or null when it was. Null here hides the add button. */
@@ -142,7 +153,10 @@ fun SettingsScreen(
                 .padding(bottom = 16.dp)
                 .testTag("settings_screen"),
         ) {
-            HostsSection(signedIn, tokenExpiresAt, renews, onSignIn, onSignOut, direct, onAddHost, onRemoveHost, connectedId, onEditHost, hasToken)
+            HostsSection(
+                signedIn, tokenExpiresAt, renews, onSignIn, onSignOut, direct, onAddHost, onRemoveHost, connectedId, onEditHost, hasToken,
+                AccountControls(accounts, maxAccounts, onAddAccount, onSignOutAccount, onRemoveAccount),
+            )
             SectionHeader("Display")
             TileCard(shape = connectedShape(0, 4)) { TilePadding { ThemeRow(theme, onTheme) } }
             Spacer(Modifier.height(Design.Gap))
@@ -480,13 +494,16 @@ private fun HostsSection(
     connectedId: String?,
     onEditHost: (suspend (DirectHost, String, String, String?) -> String?)?,
     hasToken: suspend (String) -> Boolean,
+    accountControls: AccountControls = AccountControls(),
 ) {
     var adding by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<DirectHost?>(null) }
     var confirmingSignOut by rememberSaveable { mutableStateOf(false) }
     SectionHeader("Hosts")
-    TileCard(modifier = Modifier.testTag("github_section")) {
+    if (accountControls.accounts.size > 1) {
+        GitHubAccounts(accountControls)
+    } else TileCard(modifier = Modifier.testTag("github_section")) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -509,6 +526,18 @@ private fun HostsSection(
             } else if (onSignIn != null) {
                 TextButton(onClick = onSignIn, modifier = Modifier.heightIn(min = 48.dp).testTag("sign_in")) { Text("Sign in with GitHub") }
             }
+        }
+    }
+    // With one account, [AccountControls.accounts] is empty (the single row above is that account), so one is counted for it.
+    val held = maxOf(accountControls.accounts.size, if (signedIn) 1 else 0)
+    val canAdd = accountControls.onAddAccount != null && signedIn && held < accountControls.maxAccounts
+    if (canAdd) {
+        OutlinedButton(
+            onClick = accountControls.onAddAccount,
+            modifier = Modifier.fillMaxWidth().padding(top = Design.Gap).heightIn(min = 48.dp).testTag("add_account"),
+        ) {
+            Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
+            Text("Add another GitHub account")
         }
     }
     SectionHeader("Hosts you added")
@@ -570,6 +599,94 @@ private fun HostsSection(
             },
             confirmButton = { TextButton(onClick = { confirmingSignOut = false; onSignOut() }, modifier = Modifier.testTag("sign_out_confirm")) { Text("Sign out") } },
             dismissButton = { TextButton(onClick = { confirmingSignOut = false }, modifier = Modifier.testTag("sign_out_cancel")) { Text("Cancel") } },
+        )
+    }
+}
+
+/** What the accounts part of Settings needs, kept together so the hosts section's long list of parameters does not grow by five. */
+internal data class AccountControls(
+    val accounts: List<GitHubAccountView> = emptyList(),
+    val maxAccounts: Int = 2,
+    val onAddAccount: (() -> Unit)? = null,
+    val onSignOutAccount: (String?) -> Unit = {},
+    val onRemoveAccount: (String?) -> Unit = {},
+)
+
+/**
+ * The GitHub accounts, one row each, once there is more than one: who it is, whether it is signed in (and why not), and Sign out, or Sign
+ * in and Remove for one that is signed out. Each asks first. Signing one out leaves the other signed in, and its hosts listed as signed out.
+ */
+@Composable
+private fun GitHubAccounts(controls: AccountControls) {
+    var signingOut by remember { mutableStateOf<GitHubAccountView?>(null) }
+    var removingAccount by remember { mutableStateOf<GitHubAccountView?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(Design.Gap), modifier = Modifier.testTag("github_accounts")) {
+        controls.accounts.forEachIndexed { index, account ->
+            val name = account.login ?: "GitHub"
+            TileCard(shape = connectedShape(index, controls.accounts.size), modifier = Modifier.testTag("github_account_$name")) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(name, style = MaterialTheme.typography.bodyLarge)
+                        val problem = account.problem
+                        val expires = account.tokenExpiresAt
+                        val status = when {
+                            !account.signedIn -> problem ?: "Signed out."
+                            problem != null -> problem
+                            account.renews -> "Signed in. Renews itself."
+                            expires != null -> "Signed in until ${formatShortDateTime(expires)}."
+                            else -> "Signed in."
+                        }
+                        Text(
+                            status,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (account.signedIn && account.problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("account_status_$name"),
+                        )
+                    }
+                    if (account.signedIn) {
+                        TextButton(onClick = { signingOut = account }, modifier = Modifier.heightIn(min = 48.dp).testTag("sign_out_$name")) { Text("Sign out") }
+                    } else {
+                        if (controls.onAddAccount != null) {
+                            TextButton(onClick = controls.onAddAccount, modifier = Modifier.heightIn(min = 48.dp).testTag("sign_in_$name")) { Text("Sign in") }
+                        }
+                        TextButton(onClick = { removingAccount = account }, modifier = Modifier.heightIn(min = 48.dp).testTag("remove_$name")) { Text("Remove") }
+                    }
+                }
+            }
+        }
+    }
+    signingOut?.let { account ->
+        val name = account.login ?: "this account"
+        AlertDialog(
+            onDismissRequest = { signingOut = null },
+            modifier = Modifier.testTag("sign_out_account_dialog"),
+            title = { Text("Sign out of $name?") },
+            text = {
+                Text(
+                    if (controls.accounts.count { it.signedIn } > 1) {
+                        "Forgets $name's GitHub sign-in. Its hosts are disconnected and stay listed as signed out until you sign in again or remove the account. Your other account stays signed in."
+                    } else {
+                        "Forgets your GitHub sign-in."
+                    },
+                )
+            },
+            confirmButton = { TextButton(onClick = { signingOut = null; controls.onSignOutAccount(account.login) }, modifier = Modifier.testTag("sign_out_account_confirm")) { Text("Sign out") } },
+            dismissButton = { TextButton(onClick = { signingOut = null }, modifier = Modifier.testTag("sign_out_account_cancel")) { Text("Cancel") } },
+        )
+    }
+    removingAccount?.let { account ->
+        val name = account.login ?: "this account"
+        AlertDialog(
+            onDismissRequest = { removingAccount = null },
+            modifier = Modifier.testTag("remove_account_dialog"),
+            title = { Text("Remove $name?") },
+            text = { Text("Forgets $name and the hosts listed for it. Sign in again to add it back.") },
+            confirmButton = { TextButton(onClick = { removingAccount = null; controls.onRemoveAccount(account.login) }, modifier = Modifier.testTag("remove_account_confirm")) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { removingAccount = null }, modifier = Modifier.testTag("remove_account_cancel")) { Text("Cancel") } },
         )
     }
 }

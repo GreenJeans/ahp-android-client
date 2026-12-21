@@ -85,7 +85,25 @@ sealed interface SignInStep {
     data class Failed(val message: String) : SignInStep
 }
 
-data class HostEntry(val tunnel: TunnelInfo, val isLastUsed: Boolean)
+/**
+ * One tunnel host in the list. [account] is the login of the GitHub account it belongs to, whose token alone connects to it; null for the
+ * first account before its login has been looked up (a single-account install never looks it up).
+ */
+data class HostEntry(val tunnel: TunnelInfo, val isLastUsed: Boolean, val account: String? = null)
+
+/**
+ * One GitHub account as Settings and the host list show it, listed in [HostCatalog.accounts] only once more than one is held. [login] is
+ * null only for the first account before its login is known. [signedIn] false is an account remembered after it was signed out or after
+ * GitHub stopped accepting it: its hosts are in [HostCatalog.signedOutHosts], listed but not connectable, until it is signed in again or
+ * removed. [problem] says why it is signed out, or why its hosts could not be listed just now; it never stops another account's hosts.
+ */
+data class GitHubAccountView(
+    val login: String?,
+    val signedIn: Boolean,
+    val problem: String? = null,
+    val tokenExpiresAt: Instant? = null,
+    val renews: Boolean = false,
+)
 
 /** A host added by address, as the host list shows it. Whether it answers is not known until it is tried. */
 data class DirectEntry(val host: DirectHost, val isLastUsed: Boolean)
@@ -120,6 +138,12 @@ data class HostCatalog(
     val signInStep: SignInStep = SignInStep.Idle,
     /** The GitHub login of the sign-in, once known; asked for only when [list] is [HostList.Empty], so that state can say which account it searched. */
     val signedInAs: String? = null,
+    /** Every GitHub account held, in slot order, once there is more than one; empty with one (or none), where the single-account screens apply. */
+    val accounts: List<GitHubAccountView> = emptyList(),
+    /** The remembered hosts of accounts that are signed out (see [GitHubAccountView.signedIn]): shown, honestly unavailable, never connected to. */
+    val signedOutHosts: List<HostEntry> = emptyList(),
+    /** Where adding (or signing in again) another GitHub account is, while a sign-in is already held. */
+    val addAccountStep: SignInStep = SignInStep.Idle,
 )
 
 /** What the app is showing, as one value. Screens are a pure function of this. */
