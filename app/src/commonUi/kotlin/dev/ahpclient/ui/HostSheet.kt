@@ -157,7 +157,12 @@ fun HostSheet(
     // With a host connected and no sign-in to see its tunnel hosts, the sheet says why there are none, rather than leave the person to guess.
     val hasConnected = activeHosts.isNotEmpty()
     val signInHint = hasConnected && catalog.list == HostList.NotSignedIn && onSignIn == null
-    val listing = others.isNotEmpty() || signInHint || catalog.list is HostList.Loading || catalog.list is HostList.Failed || catalog.list == HostList.Empty
+    // With more than one account signed in, each tunnel host says whose it is; an account that is signed out or failed says so on its own.
+    val showAccounts = catalog.accounts.count { it.signedIn } > 1
+    val accountProblems = catalog.accounts.filter { it.problem != null }
+    val signedOutHosts = catalog.signedOutHosts.filter { it.tunnel.tunnelId !in connectedIds }
+    val listing = others.isNotEmpty() || signInHint || catalog.list is HostList.Loading || catalog.list is HostList.Failed || catalog.list == HostList.Empty ||
+        accountProblems.isNotEmpty() || signedOutHosts.isNotEmpty()
     val pickHost: (HostRef) -> Unit = onConnectHost ?: onSwitch
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -197,6 +202,14 @@ fun HostSheet(
                     HostList.Empty -> EmptyHostsNote(catalog.signedInAs, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     is HostList.Loaded, HostList.NotSignedIn -> {}
                 }
+                accountProblems.forEach { account ->
+                    Text(
+                        "${account.login ?: "GitHub"}: ${account.problem}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (account.signedIn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("account_problem_${account.login}"),
+                    )
+                }
                 if (signInHint) {
                     Text(
                         "Not signed in to GitHub, so your VS Code hosts are not listed. Disconnect from this host, then sign in from Settings.",
@@ -207,12 +220,16 @@ fun HostSheet(
                 others.forEachIndexed { index, other ->
                     val shape = connectedShape(index, others.size)
                     when (other) {
-                        is OtherHost.Tunnel -> HostRow(other.entry, shape, { pickHost(HostRef.Tunnel(it)); close() }, color = card)
+                        is OtherHost.Tunnel -> HostRow(other.entry, shape, { pickHost(HostRef.Tunnel(it)); close() }, color = card, showAccount = showAccounts)
                         is OtherHost.Direct -> DirectRow(
                             other.entry, shape, { pickHost(HostRef.Direct(it)); close() }, onRemove = null, color = card,
                             onEdit = onEditHost?.let { { editingId = other.entry.host.id } },
                         )
                     }
+                }
+                if (signedOutHosts.isNotEmpty()) {
+                    SectionHeader("Signed out")
+                    signedOutHosts.forEachIndexed { index, entry -> SignedOutHostRow(entry, connectedShape(index, signedOutHosts.size), color = card) }
                 }
             } else if (hasConnected && !(catalog.list == HostList.NotSignedIn && onSignIn != null)) {
                 Text("No other hosts.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("no_other_hosts"))
@@ -289,7 +306,14 @@ internal fun ConnectedCard(
 }
 
 @Composable
-internal fun HostRow(entry: HostEntry, shape: Shape, onConnect: (TunnelInfo) -> Unit, color: Color = MaterialTheme.colorScheme.surfaceContainerLow) {
+internal fun HostRow(
+    entry: HostEntry,
+    shape: Shape,
+    onConnect: (TunnelInfo) -> Unit,
+    color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    /** Says which GitHub account the host belongs to: only with more than one signed in. */
+    showAccount: Boolean = false,
+) {
     val tunnel = entry.tunnel
     TileCard(
         shape = shape,
@@ -314,11 +338,30 @@ internal fun HostRow(entry: HostEntry, shape: Shape, onConnect: (TunnelInfo) -> 
                         append(if (tunnel.isOnline) "Online" else "Offline")
                         append(" · v").append(tunnel.protocolVersion)
                         if (entry.isLastUsed) append(" · last used")
+                        if (showAccount && entry.account != null) append(" · ").append(entry.account)
                     },
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
             if (!tunnel.isOnline) Text("VS Code is not connected. Try anyway, or turn on Remote Tunnel Access there.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/**
+ * A tunnel host of a GitHub account that is signed out: listed so it does not silently vanish, but not connectable until that account is
+ * signed in again (or removed, which takes it away). Nothing about it is tappable.
+ */
+@Composable
+internal fun SignedOutHostRow(entry: HostEntry, shape: Shape, color: Color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    TileCard(shape = shape, color = color, modifier = Modifier.heightIn(min = 56.dp).semantics(mergeDescendants = true) {}.testTag("signed_out_host_${entry.tunnel.tunnelId}")) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(entry.tunnel.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "${entry.account ?: "Its account"} is signed out. Sign in again in Settings to connect.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

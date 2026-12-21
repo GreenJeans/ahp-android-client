@@ -403,6 +403,11 @@ private fun Shell(
                     renews = hosts.renews,
                     onSignIn = controller::signIn,
                     onSignOut = controller::signOut,
+                    accounts = hosts.accounts,
+                    maxAccounts = controller.maxAccounts,
+                    onAddAccount = controller::addAccount,
+                    onSignOutAccount = controller::signOutAccount,
+                    onRemoveAccount = controller::removeAccount,
                     direct = hosts.direct,
                     onAddHost = addHost,
                     // Removing the host that is connected ends its connection first (the controller does that).
@@ -581,6 +586,18 @@ private fun Shell(
             onCancel = controller::cancelSignIn,
             onOpenGitHub = onOpenGitHub,
             onCopyCode = onCopyCode,
+        )
+    }
+    if (hosts.addAccountStep !is SignInStep.Idle) {
+        // GitHub approves the code as whichever account the browser is signed in to, so the way to add the other one is said here.
+        GitHubSignInDialog(
+            step = hosts.addAccountStep,
+            onRetry = controller::addAccount,
+            onCancel = controller::cancelAddAccount,
+            onOpenGitHub = onOpenGitHub,
+            onCopyCode = onCopyCode,
+            title = "Add a GitHub account",
+            note = "GitHub approves this as the account signed in on that browser. To add a different account, sign in to it there first, or use a private window.",
         )
     }
 }

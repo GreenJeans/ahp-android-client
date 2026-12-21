@@ -32,7 +32,12 @@ import dev.ahpclient.direct.DirectHostStore
 import dev.ahpclient.direct.HostAddress
 import dev.ahpclient.direct.HostAddressCheck
 import dev.ahpclient.direct.InMemoryDirectHostStore
+import dev.ahpclient.security.AccountRecords
 import dev.ahpclient.security.DirectHostVault
+import dev.ahpclient.security.GitHubAccountStore
+import dev.ahpclient.security.InMemoryGitHubAccountStore
+import dev.ahpclient.security.SavedTunnelHost
+import dev.ahpclient.security.StoredAccount
 import dev.ahpclient.security.SessionListCache
 import dev.ahpclient.security.TokenVault
 import dev.ahpclient.security.VaultCryptoException
@@ -84,6 +89,9 @@ import dev.ahpclient.platform.parseInstant
 import dev.ahpclient.platform.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -172,6 +180,16 @@ class AppController(
      * list to say which account it looked in. Null (or a failure) shows no login. The default asks nothing.
      */
     private val accountLogin: suspend (Secret) -> String? = { null },
+    /**
+     * Where the GitHub accounts after the first are kept (sealed), with the account each tunnel host belongs to. The first account's
+     * token stays in [vault]. The default keeps them for this process only.
+     */
+    private val accountStore: GitHubAccountStore = InMemoryGitHubAccountStore(),
+    /**
+     * How many GitHub accounts may be held at once. The store has no limit of its own; the screens are written for two. The default of one
+     * keeps a shell that has not opted in (wired a lasting [accountStore] and asked for more) to the single sign-in it has always had.
+     */
+    val maxAccounts: Int = 1,
 ) {
     private val _state = MutableStateFlow<AppState>(AppState.Restoring)
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -243,7 +261,7 @@ class AppController(
     val consentScope: String? get() = ((_state.value as? AppState.Connected)?.host as? HostRef.Direct)?.host?.name
 
     /** Whether a GitHub sign-in is held. A direct host needs none. */
-    val isSignedIn: Boolean get() = token != null
+    val isSignedIn: Boolean get() = anySignedIn
 
     /** Whether Pro features (acting, managing, background monitoring, and concurrent multi-host) are unlocked. */
     val proUnlocked: StateFlow<Boolean> get() = pro.unlocked
@@ -374,19 +392,39 @@ class AppController(
         return reviewer.invokeOperation(uri, operationId, fileId)
     }
 
-    @Volatile
-    private var token: GitHubToken? = null
+    private fun newSlot(login: String?, token: GitHubToken?): AccountSlot =
+        AccountSlot(login, token, auth, now, renewBefore, note, persist = { slot, renewed -> persistSlot(slot, renewed) }, adopted = { slot, renewed -> slotAdopted(slot, renewed) })
 
-    /** The login of the sign-in held in [token], once asked for ([accountLogin]); cleared with every sign-in and sign-out. Memory only. */
+    /**
+     * The GitHub accounts held, in slot order. Slot #1 is always there (with no token when nobody is signed in) and keeps its token in [vault],
+     * as the one sign-in always has; the others are kept in [accountStore]. The same slot #1 object stays across sign-outs, so a renewal still
+     * in flight lands where it always did.
+     */
+    @Volatile
+    private var slots: List<AccountSlot> = listOf(newSlot(null, null))
+
+    private val primary: AccountSlot get() = slots.first()
+
+    /** Whether any account holds a token: the app is signed in to GitHub as long as one does. */
+    private val anySignedIn: Boolean get() = slots.any { it.signedIn }
+
+    /** More than one account is held (signed in or remembered): the screens show them one by one. With one, nothing differs from before. */
+    private val multiAccount: Boolean get() = slots.size > 1
+
+    /** The login of the sign-in held in slot #1, once asked for ([accountLogin]); cleared with every sign-in and sign-out. Memory only. */
     @Volatile
     private var signedInLogin: String? = null
 
-    /** One renewal at a time: a refresh token can be used once, so a second caller must see the first one's result, not spend it again. */
-    private val renewLock = Mutex()
-
-    /** The refresh token GitHub refused, so it is not offered again on every request until the user signs in afresh. */
+    /** Each tunnel host as last saved with the account it belongs to (see [SavedTunnelHost]); written as discovery finds them. */
     @Volatile
-    private var refusedRefresh: Secret? = null
+    private var savedHosts: List<SavedTunnelHost> = emptyList()
+
+    /** The account each listed tunnel host came from, by tunnel id, as the last merged listing tagged it. */
+    @Volatile
+    private var tunnelOwners: Map<String, AccountSlot> = emptyMap()
+
+    private val recordsLock = Mutex()
+    private var addAccountJob: Job? = null
     private var signInJob: Job? = null
     private var hostsJob: Job? = null
     private var watchJob: Job? = null
@@ -540,7 +578,7 @@ class AppController(
             if (_state.compareAndSet(current, AppState.SignedOut(SignInStep.Idle, null))) launchSignIn()
             return
         }
-        if (current is AppState.Connected && token == null) {
+        if (current is AppState.Connected && !anySignedIn) {
             val step = _hosts.value.signInStep
             if (step is SignInStep.RequestingCode || step is SignInStep.AwaitingApproval) return
             launchSignIn()
@@ -924,12 +962,18 @@ class AppController(
 
     /** [target] as the app holds it now, or null when it cannot be connected to: a direct host removed since the caller got it, or no way to build one. */
     private fun connectable(target: HostRef): HostRef? = when (target) {
-        is HostRef.Tunnel -> target
+        // With more than one account, a tunnel host is connected to only while the account it belongs to is signed in.
+        is HostRef.Tunnel -> if (multiAccount && ownerSlotOf(target.id)?.signedIn != true) null else target
         is HostRef.Direct -> if (directSessions == null) null else directHosts.firstOrNull { it.id == target.host.id }?.let { HostRef.Direct(it) }
     }
 
     private fun newSession(host: HostRef): HostSession = when (host) {
-        is HostRef.Tunnel -> sessions.create(host.info) { freshToken().access }
+        is HostRef.Tunnel -> {
+            // The account the host belongs to is fixed here, and only its token is ever asked for this connection: never another account's,
+            // not even when this one is signed out (the connection then fails as signed out) or when no account owns the host.
+            val owner = ownerSlotOf(host.info.tunnelId)
+            sessions.create(host.info) { (owner ?: throw IOException(NO_OWNING_ACCOUNT)).fresh().access }
+        }
         is HostRef.Direct -> checkNotNull(directSessions).create(host.host, { directVault?.get(host.host.id) }, consentFor(host.host))
     }
 
@@ -1011,7 +1055,7 @@ class AppController(
     private suspend fun pushTarget(hostId: String): HostRef? {
         liveHosts().firstOrNull { it.host.id == hostId }?.let { return it.host }
         directHosts.firstOrNull { it.id == hostId }?.let { return HostRef.Direct(it) }
-        if (token == null) return null
+        if (!anySignedIn) return null
         val loaded = _hosts.first { it.list !is HostList.Loading }.list as? HostList.Loaded ?: return null
         return loaded.hosts.firstOrNull { it.tunnel.tunnelId == hostId }?.let { HostRef.Tunnel(it.tunnel) }
     }
@@ -1677,27 +1721,194 @@ class AppController(
      * it stays up, keeps the screen, and keeps background monitoring on. With no such host connected, it is back to the sign-in screen.
      */
     fun signOut() {
+        scope.launch { signOutEverywhere() }
+    }
+
+    /** [signOut], from a coroutine already running: every account goes. */
+    private suspend fun signOutEverywhere() {
+        if (liveHosts().any { it.host is HostRef.Direct }) {
+            dropSignInKeepingConnection()
+            // As endSignIn does, after the tunnel sessions are stopped: none of their session titles stays on the phone.
+            safeClearCache()
+            return
+        }
+        endSignIn(notice = null, offerRevoke = true)
+        try {
+            afterSignOut()
+        } catch (_: IOException) {
+            // The sign-out has happened; a setting that could not be saved must not look like it failed.
+        }
+    }
+
+    /**
+     * Signs in one more GitHub account while one is held already, with the device flow again; the first sign-in is [signIn]. Whichever
+     * account GitHub signs in is filed by its login: one already held (one that was signed out, say) gets its token back in its own slot,
+     * and a new one gets a slot of its own, up to [maxAccounts]. Its progress is [HostCatalog.addAccountStep]. Ignored while one is under way.
+     */
+    fun addAccount() {
+        if (!anySignedIn) return
+        val step = _hosts.value.addAccountStep
+        if (step is SignInStep.RequestingCode || step is SignInStep.AwaitingApproval) return
+        platformSynchronized(this) {
+            addAccountJob?.cancel()
+            addAccountJob = scope.launch { runAddAccount() }
+        }
+    }
+
+    /** Stops adding an account; nothing that is held changes. */
+    fun cancelAddAccount() {
+        cancelAddAccountJob()
+        setAddStep(SignInStep.Idle)
+    }
+
+    private fun cancelAddAccountJob() {
+        platformSynchronized(this) {
+            addAccountJob?.cancel()
+            addAccountJob = null
+        }
+    }
+
+    private fun setAddStep(step: SignInStep) = _hosts.update { if (anySignedIn) it.copy(addAccountStep = step) else it.copy(addAccountStep = SignInStep.Idle) }
+
+    private suspend fun runAddAccount() {
+        setAddStep(SignInStep.RequestingCode)
+        try {
+            // Slot #1's login first: the new account has to be told apart from it, and the hosts saved so far adopt it.
+            if (primary.login == null) {
+                val first = primary.takeIf { it.signedIn }?.let { loginOf(it.fresh().access) }
+                if (first == null) {
+                    setAddStep(SignInStep.Failed("Could not check which GitHub account is signed in now. Try again."))
+                    return
+                }
+                adoptPrimaryLogin(first)
+            }
+            val code = auth.start()
+            setAddStep(SignInStep.AwaitingApproval(code.userCode, code.verificationUri, now().plusSeconds(code.expiresInSeconds.toLong())))
+            when (val result = auth.poll(code)) {
+                is DeviceFlowResult.Success -> fileAccount(result.token)
+                DeviceFlowResult.Expired -> setAddStep(SignInStep.Failed("The code expired before it was approved. Start again."))
+                DeviceFlowResult.Denied -> setAddStep(SignInStep.Failed("The sign-in was denied on GitHub."))
+                is DeviceFlowResult.Failed -> setAddStep(SignInStep.Failed("GitHub refused the sign-in (${result.error})."))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: GitHubAuthException) {
+            setAddStep(SignInStep.Failed(e.message ?: "GitHub returned an unexpected response."))
+        } catch (e: DevTunnelsException.AuthExpired) {
+            setAddStep(SignInStep.Failed("Could not check which GitHub account is signed in now. Try again."))
+        } catch (e: IOException) {
+            setAddStep(SignInStep.Failed("Could not reach GitHub. Check the connection and try again."))
+        } catch (e: VaultCryptoException) {
+            setAddStep(SignInStep.Failed("Signed in, but the token could not be stored securely on this device."))
+        } catch (e: Exception) {
+            setAddStep(SignInStep.Failed("Sign-in failed unexpectedly (${(e::class.simpleName ?: "Exception")})."))
+        }
+    }
+
+    /** Files a token the device flow returned under the account it belongs to (see [addAccount]), then lists that account's hosts. */
+    private suspend fun fileAccount(token: GitHubToken) {
+        val login = loginOf(token.access)
+        if (login == null) {
+            setAddStep(SignInStep.Failed("Signed in, but GitHub did not say which account it is. Try again."))
+            return
+        }
+        val held = slots.firstOrNull { it.isLogin(login) }
+        if (held == null && slots.size >= maxAccounts) {
+            setAddStep(
+                SignInStep.Failed(
+                    if (maxAccounts <= 1) "Only one GitHub account can be signed in here." else "$maxAccounts GitHub accounts are held already. Remove one in Settings first.",
+                ),
+            )
+            return
+        }
+        val wasSignedIn = held?.signedIn == true
+        val slot = held ?: newSlot(login, null)
+        if (slot === primary) vault.save(token)
+        slot.signedIn(token)
+        if (held == null) slots = slots + slot
+        val saved = slot === primary || try {
+            saveRecords()
+            true
+        } catch (_: IOException) {
+            false
+        } catch (_: VaultCryptoException) {
+            false
+        }
+        setAddStep(
+            if (!saved) {
+                // Held for this run, so its hosts are listed now; the next start will not find it.
+                SignInStep.Failed("Signed in as $login, but the account could not be saved on this phone. Sign in again after the app restarts.")
+            } else if (wasSignedIn) {
+                // The browser was still signed in to GitHub as this account: its sign-in is renewed, and nothing is added.
+                SignInStep.Failed("GitHub signed in $login again, which is already here. To add another account, sign out of GitHub in the browser (or use a private window), then try again.")
+            } else {
+                SignInStep.Idle
+            },
+        )
+        markLoading(keepList = true)
+        republishAccounts()
+        launchHostsLoad()
+    }
+
+    /**
+     * Signs the account [login] out, and only it, while another stays signed in: its hosts stay listed as signed out until it is signed in
+     * again ([addAccount]) or removed ([removeAccount]). When it is the only account signed in, this is [signOut].
+     */
+    fun signOutAccount(login: String?) {
         scope.launch {
-            if (liveHosts().any { it.host is HostRef.Direct }) {
-                dropSignInKeepingConnection()
-                // As endSignIn does, after the tunnel sessions are stopped: none of their session titles stays on the phone.
-                safeClearCache()
+            val slot = slotFor(login) ?: return@launch
+            if (slots.none { it !== slot && it.signedIn }) {
+                signOutEverywhere()
                 return@launch
             }
-            endSignIn(notice = null, offerRevoke = true)
-            try {
-                afterSignOut()
-            } catch (_: IOException) {
-                // The sign-out has happened; a setting that could not be saved must not look like it failed.
+            degradeAccount(slot, null)
+        }
+    }
+
+    /**
+     * Forgets the account [login]: its token, and the hosts saved for it. When it is slot #1, the next account becomes slot #1. When it is
+     * the only account signed in, this is [signOut].
+     */
+    fun removeAccount(login: String?) {
+        scope.launch {
+            val slot = slotFor(login) ?: return@launch
+            if (slots.none { it !== slot && it.signedIn }) {
+                signOutEverywhere()
+                return@launch
             }
+            if (slot.signedIn) degradeAccount(slot, null)
+            savedHosts = savedHosts.filter { slotFor(it.owner) !== slot }
+            tunnelOwners = tunnelOwners.filterValues { it !== slot }
+            if (slot === primary) {
+                slots = slots.drop(1)
+                promoteToFirst(primary)
+            } else {
+                slots = slots.filter { it !== slot }
+                trySaveRecords()
+            }
+            markLoading(keepList = true)
+            republishAccounts()
         }
     }
 
     private suspend fun restore() {
+        // The accounts after the first, with the owner of each saved tunnel host. One that cannot be read is simply not there.
+        val records = try {
+            accountStore.load()
+        } catch (_: IOException) {
+            AccountRecords.EMPTY
+        }
+        val others = records.extra.map { newSlot(it.login, it.token) }
+        // Another account still signed in keeps the app signed in whatever became of slot #1's sign-in: only slot #1 is then signed out.
+        val othersHeld = others.any { it.signedIn }
         val loaded = try {
             vault.load()
         } catch (e: IOException) {
-            _state.value = AppState.SignedOut(SignInStep.Idle, "The saved sign-in could not be read. Sign in again.")
+            if (!othersHeld) {
+                _state.value = AppState.SignedOut(SignInStep.Idle, "The saved sign-in could not be read. Sign in again.")
+                return
+            }
+            restoreAccounts(records, null, others, "The saved sign-in could not be read. Sign in again.")
             return
         }
         when (loaded) {
@@ -1706,31 +1917,87 @@ class AppController(
                 // An expired token that can be renewed is kept: it is renewed when it is first needed, which is when the hosts are listed.
                 if (saved.refresh == null && saved.expiresAt?.let { !now().isBefore(it) } == true) {
                     safeClear()
-                    safeClearCache()
-                    _state.value = AppState.SignedOut(SignInStep.Idle, "Your GitHub sign-in expired. Sign in again.")
+                    if (othersHeld) {
+                        restoreAccounts(records, null, others, "Your GitHub sign-in expired. Sign in again.")
+                    } else {
+                        safeClearCache()
+                        safeClearRecords(records)
+                        _state.value = AppState.SignedOut(SignInStep.Idle, "Your GitHub sign-in expired. Sign in again.")
+                    }
                 } else {
-                    token = saved
-                    signedInLogin = null
-                    // Once per process start: when a last host is saved and autoConnect allows, the first list that loads connects to it.
-                    autoConnectPending.set(lastId != null && autoConnect())
-                    showHosts()
+                    restoreAccounts(records, saved, others, null)
                 }
             }
             VaultLoad.Absent -> {
-                if (directHosts.isEmpty()) {
-                    _state.value = AppState.SignedOut(SignInStep.Idle, null)
+                if (othersHeld) {
+                    restoreAccounts(records, null, others, null)
                 } else {
-                    // Nobody is signed in, but hosts were added by address: they are what the app opens on, and the last one is connected to by itself like any other.
-                    _hosts.value = HostCatalog(HostList.NotSignedIn, directEntries())
-                    _state.value = AppState.Hosts
-                    connectToLastHost()
+                    safeClearRecords(records)
+                    if (directHosts.isEmpty()) {
+                        _state.value = AppState.SignedOut(SignInStep.Idle, null)
+                    } else {
+                        // Nobody is signed in, but hosts were added by address: they are what the app opens on, and the last one is connected to by itself like any other.
+                        _hosts.value = HostCatalog(HostList.NotSignedIn, directEntries())
+                        _state.value = AppState.Hosts
+                        connectToLastHost()
+                    }
                 }
             }
             is VaultLoad.Unreadable -> {
                 // The vault has wiped itself, and with it the key to the saved session lists.
                 safeClearCache()
-                _state.value = AppState.SignedOut(SignInStep.Idle, "The saved sign-in could not be read and was removed. Sign in again.")
+                if (othersHeld) {
+                    restoreAccounts(records, null, others, "The saved sign-in could not be read and was removed. Sign in again.")
+                } else {
+                    safeClearRecords(records)
+                    _state.value = AppState.SignedOut(SignInStep.Idle, "The saved sign-in could not be read and was removed. Sign in again.")
+                }
             }
+        }
+    }
+
+    /**
+     * Holds the saved accounts and shows the host list: slot #1 with [primaryToken] (or remembered as signed out, saying [primaryProblem]),
+     * then [others]. A slot #1 with neither a token nor a login could not be told apart from any account, so the next account takes its place.
+     */
+    private suspend fun restoreAccounts(records: AccountRecords, primaryToken: GitHubToken?, others: List<AccountSlot>, primaryProblem: String?) {
+        val first = primary
+        first.login = records.primaryLogin
+        if (primaryToken != null) first.signedIn(primaryToken) else first.drop(primaryProblem ?: SIGNED_OUT)
+        savedHosts = records.hosts
+        signedInLogin = null
+        if (primaryToken == null && records.primaryLogin == null && others.isNotEmpty()) {
+            savedHosts = savedHosts.filter { it.owner != null }
+            slots = others
+            promoteToFirst(others.first())
+        } else {
+            slots = listOf(first) + others.filter { other -> !first.isLogin(other.login) }
+        }
+        // Once per process start: when a last host is saved and autoConnect allows, the first list that loads connects to it.
+        autoConnectPending.set(lastId != null && autoConnect())
+        showHosts()
+    }
+
+    /** [slot] is slot #1 now: the records say so first, then its token moves into the vault, so a crash in between leaves it signed out, never mislabelled. */
+    private suspend fun promoteToFirst(slot: AccountSlot) {
+        trySaveRecords()
+        val token = slot.token ?: return
+        try {
+            vault.save(token)
+        } catch (_: IOException) {
+            // Held in memory for this run; the next start finds slot #1 signed out and asks for it again.
+        } catch (_: VaultCryptoException) {
+            // As above.
+        }
+    }
+
+    /** Wipes saved account records that no signed-in account is left to use; nothing is written when there were none. */
+    private suspend fun safeClearRecords(records: AccountRecords) {
+        if (records == AccountRecords.EMPTY) return
+        try {
+            accountStore.clear()
+        } catch (_: IOException) {
+            // Read again at the next start, and wiped again then.
         }
     }
 
@@ -1748,9 +2015,9 @@ class AppController(
             when (val result = auth.poll(code)) {
                 is DeviceFlowResult.Success -> {
                     vault.save(result.token)
-                    token = result.token
+                    primary.login = null
+                    primary.signedIn(result.token)
                     signedInLogin = null
-                    refusedRefresh = null
                     if (_state.value is AppState.Connected) {
                         markLoading(keepList = false)
                         launchHostsLoad()
@@ -1776,69 +2043,54 @@ class AppController(
 
     private fun setStep(step: SignInStep) {
         _state.update { if (it is AppState.SignedOut) AppState.SignedOut(step, null) else it }
-        _hosts.update { if (token == null && _state.value !is AppState.SignedOut) it.copy(signInStep = step) else it.copy(signInStep = SignInStep.Idle) }
+        _hosts.update { if (!anySignedIn && _state.value !is AppState.SignedOut) it.copy(signInStep = step) else it.copy(signInStep = SignInStep.Idle) }
     }
 
     private fun failSignIn(message: String) {
         _state.update { if (it is AppState.SignedOut) AppState.SignedOut(SignInStep.Failed(message), null) else it }
-        _hosts.update { if (token == null && _state.value !is AppState.SignedOut) it.copy(signInStep = SignInStep.Failed(message)) else it.copy(signInStep = SignInStep.Idle) }
+        _hosts.update { if (!anySignedIn && _state.value !is AppState.SignedOut) it.copy(signInStep = SignInStep.Failed(message)) else it.copy(signInStep = SignInStep.Idle) }
     }
 
     /**
-     * The sign-in to use now. A GitHub user token lasts eight hours, so one that is about to run out (or has) is traded for a new
-     * one first, when a refresh token is held; the new pair is saved before anything else uses it. When GitHub will not renew it the
-     * old token is used for as long as it is valid, and when it is not valid any more the user has to sign in again.
+     * Keeps [slot]'s renewed pair at rest: slot #1's in [vault], where the one sign-in has always been kept, every other slot's in
+     * [accountStore]. A slot no longer held (removed while it was renewing) is not written back.
      */
-    private suspend fun freshToken(): GitHubToken {
-        val held = token ?: throw DevTunnelsException.AuthExpired()
-        val expiresAt = held.expiresAt
-        val expired = expiresAt != null && !now().isBefore(expiresAt)
-        val due = expired || (expiresAt != null && !now().plusSeconds(renewBefore.seconds).isBefore(expiresAt))
-        if (!due) return held
-        val usable = !expired
-        val refresh = held.refresh
-        if (refresh == null || refresh == refusedRefresh) return if (usable) held else throw DevTunnelsException.AuthExpired()
-        return renewLock.withLock {
-            val current = token ?: throw DevTunnelsException.AuthExpired()
-            if (current !== held) return@withLock current
-            // Not cancellable: once GitHub has been asked, the old refresh token is spent and the new pair must be saved.
-            withContext(NonCancellable) {
-                val result = try {
-                    auth.refresh(refresh)
-                } catch (e: IOException) {
-                    note("renewal not attempted: ${(e::class.simpleName ?: "Exception")}")
-                    return@withContext if (usable) held else throw e
-                } catch (e: GitHubAuthException) {
-                    return@withContext if (usable) held else throw IOException("Could not renew the GitHub sign-in", e)
-                }
-                when (result) {
-                    is RefreshResult.Renewed -> {
-                        note("sign-in renewed")
-                        adopt(result.token)
-                    }
-                    is RefreshResult.Rejected -> {
-                        note("renewal refused: ${result.error}")
-                        refusedRefresh = refresh
-                        if (usable) held else throw DevTunnelsException.AuthExpired()
-                    }
-                }
-            }
+    private suspend fun persistSlot(slot: AccountSlot, renewed: GitHubToken) {
+        when {
+            slot === primary -> vault.save(renewed)
+            slots.any { it === slot } -> saveRecords()
         }
     }
 
-    /** Makes a renewed sign-in the one in use, and keeps it at rest: a storage error loses only the saved copy, not this session. */
-    private suspend fun adopt(renewed: GitHubToken): GitHubToken {
-        token = renewed
+    /** After a renewal: slot #1's expiry is what the single-account screens show; with more than one account each one's is shown. */
+    private fun slotAdopted(slot: AccountSlot, renewed: GitHubToken) {
+        // Not after a sign-out, which has taken the token (and the catalog's expiry with it) while this was renewing.
+        _hosts.update {
+            val withExpiry = if (slot === primary && slot.token === renewed) it.copy(tokenExpiresAt = renewed.expiresAt, renews = renewed.refresh != null) else it
+            if (multiAccount) withExpiry.copy(accounts = accountViews()) else withExpiry
+        }
+    }
+
+    /** Writes the account records as they are in memory now. Throws as [GitHubAccountStore.save] does; callers decide what a failure costs. */
+    private suspend fun saveRecords() = recordsLock.withLock {
+        accountStore.save(
+            AccountRecords(
+                primaryLogin = primary.login,
+                extra = slots.drop(1).mapNotNull { slot -> slot.login?.let { StoredAccount(it, slot.token) } },
+                hosts = savedHosts,
+            ),
+        )
+    }
+
+    /** As [saveRecords], for a write that is only a convenience: a failure loses the saved copy, never what is in memory. */
+    private suspend fun trySaveRecords() {
         try {
-            vault.save(renewed)
+            saveRecords()
         } catch (_: IOException) {
-            // The in-memory token still works; the next launch will find the old pair and sign in again if that was already spent.
+            // What is in memory is still right; the next write tries again.
         } catch (_: VaultCryptoException) {
             // As above.
         }
-        // Not after a sign-out, which has taken the token (and the catalog's expiry with it) while this was renewing.
-        _hosts.update { if (token === renewed) it.copy(tokenExpiresAt = renewed.expiresAt, renews = renewed.refresh != null) else it }
-        return renewed
     }
 
     /** Shows the host list and loads it. With [from], only that state is replaced; if the screen has moved on, the change that moved it stands. */
@@ -1851,63 +2103,59 @@ class AppController(
 
     /** Puts the catalog into the shape of a load that is about to start; with [keepList], a list already loaded stays in it meanwhile. */
     private fun markLoading(keepList: Boolean) {
-        val signedIn = token
+        val signedIn = primary.token ?: slots.firstNotNullOfOrNull { it.token }
         _hosts.update {
             if (signedIn == null) {
                 // Not signed in: the way here is a host added by address, which is listed on its own.
                 HostCatalog(HostList.NotSignedIn, directEntries(), signInStep = it.signInStep)
             } else {
                 val shown = if (keepList && (it.list is HostList.Loaded || it.list is HostList.Empty)) it.list else HostList.Loading
-                HostCatalog(shown, directEntries(), signedIn.expiresAt, signedIn.refresh != null, autoConnectPending.get(), signedInAs = signedInLogin)
+                HostCatalog(
+                    shown, directEntries(), signedIn.expiresAt, signedIn.refresh != null, autoConnectPending.get(), signedInAs = signedInLogin,
+                    accounts = accountViews(), signedOutHosts = signedOutEntries(), addAccountStep = it.addAccountStep,
+                )
             }
         }
     }
 
     private fun launchHostsLoad() {
-        if (token == null) return
+        if (!anySignedIn) return
         hostsJob?.cancel()
         hostsJob = scope.launch { loadHosts() }
     }
 
-    /** The signed-in account's login, or null when it cannot be had: it only adds to what the screen says, so nothing here may fail the load. */
+    /** Slot #1's login, or null when it cannot be had: it only adds to what the screen says, so nothing here may fail the load. */
     private suspend fun lookUpLogin(): String? = try {
-        accountLogin(freshToken().access)?.takeIf { GITHUB_LOGIN.matches(it) }
+        loginOf(primary.fresh().access)?.also { if (primary.login == null) adoptPrimaryLogin(it) }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
         null
     }
 
+    /** The login [token] belongs to, or null when GitHub will not say (or says something that is not a login). Never throws, apart from cancellation. */
+    private suspend fun loginOf(token: Secret): String? = try {
+        accountLogin(token)?.takeIf { GITHUB_LOGIN.matches(it) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Slot #1's login is known now: it is kept with the slot, and every saved tunnel host with no owner adopts it, since slot #1 is the only
+     * account such a host could have come from (an install from before more than one account existed).
+     */
+    private suspend fun adoptPrimaryLogin(login: String) {
+        primary.login = login
+        savedHosts = savedHosts.map { if (it.owner == null) it.copy(owner = login) else it }
+        trySaveRecords()
+    }
+
     private suspend fun loadHosts() {
         var attempt = 0
         while (true) {
-            val list = try {
-                val tunnels = devTunnels.listAgentHostTunnels(freshToken().access)
-                val last = try {
-                    lastHost.get()
-                } catch (_: IOException) {
-                    null
-                }
-                val hosts = ordered(tunnels, last)
-                // An empty list says which account it looked in, since the wrong account is one of the ways to see nothing.
-                if (hosts.isEmpty() && signedInLogin == null) signedInLogin = lookUpLogin()
-                if (hosts.isEmpty()) HostList.Empty else HostList.Loaded(hosts)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: DevTunnelsException.AuthExpired) {
-                // A direct host needs no GitHub sign-in, so one that is connected stays up; its screen is not the sign-in's to take.
-                val hasDirect = (_state.value as? AppState.Connected)?.host is HostRef.Direct || _connectedHosts.value.any { it.host is HostRef.Direct }
-                if (hasDirect) dropSignInKeepingConnection() else endSignIn("GitHub no longer accepts this sign-in. Sign in again.")
-                return
-            } catch (e: DevTunnelsException.Forbidden) {
-                HostList.Failed("GitHub refused access (403). If your organization uses SSO, authorize this app for it, then try again.")
-            } catch (e: DevTunnelsException) {
-                HostList.Failed(e.message ?: "The Dev Tunnels service returned an unexpected response.")
-            } catch (e: IOException) {
-                HostList.Failed("Could not reach the Dev Tunnels service. Check the connection and try again.")
-            } catch (e: Exception) {
-                HostList.Failed("Could not load your hosts (${(e::class.simpleName ?: "Exception")}).")
-            }
+            val list = (if (multiAccount) listMerged() else listSingle()) ?: return
             val direct = directEntries()
             // While the cold start still needs the tunnel list to reach the last host, a failed load stays pending and is retried with backoff.
             val retryAutoConnect = list is HostList.Failed && autoConnectPending.get() && _state.value is AppState.Hosts && direct.none { it.isLastUsed }
@@ -1917,8 +2165,11 @@ class AppController(
                 // Kept whether or not a host got connected meanwhile, since the list is read while connected; not after a sign-out, which emptied the catalog.
                 // A refresh that fails leaves the list that was on show (it was good a moment ago); only a first load says why it failed.
                 _hosts.update {
-                    if (token != null) {
-                        it.copy(list = if (list is HostList.Failed && it.list is HostList.Loaded) it.list else list, direct = direct, autoConnectPending = connectNow, signedInAs = signedInLogin)
+                    if (anySignedIn) {
+                        it.copy(
+                            list = if (list is HostList.Failed && it.list is HostList.Loaded) it.list else list, direct = direct, autoConnectPending = connectNow,
+                            signedInAs = signedInLogin, accounts = accountViews(), signedOutHosts = signedOutEntries(),
+                        )
                     } else {
                         it
                     }
@@ -1929,29 +2180,265 @@ class AppController(
                 return
             }
             _hosts.update {
-                if (token != null) {
-                    it.copy(list = if (it.list is HostList.Loaded) it.list else list, direct = direct, autoConnectPending = autoConnectPending.get())
+                if (anySignedIn) {
+                    it.copy(
+                        list = if (it.list is HostList.Loaded) it.list else list, direct = direct, autoConnectPending = autoConnectPending.get(),
+                        accounts = accountViews(), signedOutHosts = signedOutEntries(),
+                    )
                 } else {
                     it
                 }
             }
             attempt++
             delay(backoff.delayMs(attempt))
-            if (!autoConnectPending.get() || _state.value !is AppState.Hosts || token == null) return
+            if (!autoConnectPending.get() || _state.value !is AppState.Hosts || !anySignedIn) return
+        }
+    }
+
+    /** The one account's tunnel hosts, listed as they always have been: a sign-in GitHub refuses here ends it. Null when it did. */
+    private suspend fun listSingle(): HostList? = try {
+        val slot = primary
+        val tunnels = devTunnels.listAgentHostTunnels(slot.fresh().access)
+        val last = try {
+            lastHost.get()
+        } catch (_: IOException) {
+            null
+        }
+        slot.tunnels = tunnels
+        slot.problem = null
+        val owned = tunnels.map { OwnedTunnel(it, slot.login) }
+        recordListing(owned)
+        val hosts = ordered(owned, last)
+        // An empty list says which account it looked in, since the wrong account is one of the ways to see nothing.
+        if (hosts.isEmpty() && signedInLogin == null) signedInLogin = lookUpLogin()
+        if (hosts.isEmpty()) HostList.Empty else HostList.Loaded(hosts)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: DevTunnelsException.AuthExpired) {
+        // A direct host needs no GitHub sign-in, so one that is connected stays up; its screen is not the sign-in's to take.
+        val hasDirect = (_state.value as? AppState.Connected)?.host is HostRef.Direct || _connectedHosts.value.any { it.host is HostRef.Direct }
+        if (hasDirect) dropSignInKeepingConnection() else endSignIn("GitHub no longer accepts this sign-in. Sign in again.")
+        null
+    } catch (e: Exception) {
+        HostList.Failed(listingFailure(e))
+    }
+
+    /** What one account's listing came to. */
+    private sealed interface Listing {
+        data class Found(val tunnels: List<TunnelInfo>) : Listing
+
+        /** GitHub or the Dev Tunnels service no longer accepts this account's sign-in. */
+        data object Refused : Listing
+
+        data class Failed(val message: String) : Listing
+    }
+
+    /**
+     * Every signed-in account's tunnel hosts, each account listed with its own token at the same time, merged into one list ([TunnelMerge]).
+     * One account's failure stays that account's: a refused sign-in signs that account out (unless it was the last one signed in, which
+     * is a plain sign-out as with one account), and any other failure is shown on that account alone. Null when the app was signed out.
+     */
+    private suspend fun listMerged(): HostList? {
+        val held = slots.filter { it.signedIn }
+        val outcomes = coroutineScope { held.map { slot -> async { slot to listOne(slot) } }.awaitAll() }
+        for ((slot, outcome) in outcomes) {
+            if (outcome is Listing.Refused && !accountRefused(slot, "GitHub no longer accepts this sign-in. Sign in again.")) return null
+        }
+        val last = try {
+            lastHost.get()
+        } catch (_: IOException) {
+            null
+        }
+        outcomes.forEach { (slot, outcome) ->
+            when (outcome) {
+                is Listing.Found -> {
+                    slot.tunnels = outcome.tunnels
+                    slot.problem = null
+                }
+                is Listing.Failed -> {
+                    slot.tunnels = null
+                    slot.problem = outcome.message
+                }
+                Listing.Refused -> Unit
+            }
+        }
+        if (outcomes.none { it.second is Listing.Found }) {
+            val failure = outcomes.firstNotNullOfOrNull { (it.second as? Listing.Failed)?.message } ?: return HostList.Empty
+            return HostList.Failed(failure)
+        }
+        val merged = mergedTunnels()
+        recordListing(merged)
+        val hosts = ordered(merged, last)
+        return if (hosts.isEmpty()) HostList.Empty else HostList.Loaded(hosts)
+    }
+
+    private suspend fun listOne(slot: AccountSlot): Listing = try {
+        Listing.Found(devTunnels.listAgentHostTunnels(slot.fresh().access))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: DevTunnelsException.AuthExpired) {
+        Listing.Refused
+    } catch (e: Exception) {
+        Listing.Failed(listingFailure(e))
+    }
+
+    private fun listingFailure(e: Exception): String = when (e) {
+        is DevTunnelsException.Forbidden -> "GitHub refused access (403). If your organization uses SSO, authorize this app for it, then try again."
+        is DevTunnelsException -> e.message ?: "The Dev Tunnels service returned an unexpected response."
+        is IOException -> "Could not reach the Dev Tunnels service. Check the connection and try again."
+        else -> "Could not load your hosts (${(e::class.simpleName ?: "Exception")})."
+    }
+
+    /** What the signed-in accounts listed last, merged and tagged with their accounts, in slot order. */
+    private fun mergedTunnels(): List<OwnedTunnel> = TunnelMerge.merge(
+        slots.filter { it.signedIn }.mapNotNull { slot -> slot.tunnels?.let { slot.login to it } },
+        savedHosts.associate { it.tunnel.tunnelId to it.owner },
+    )
+
+    /**
+     * Notes which account each listed tunnel host belongs to, in memory ([tunnelOwners]) and at rest ([savedHosts]): an account that listed
+     * its hosts now replaces the ones saved for it, and an account that did not (failed, signed out) keeps the ones saved before.
+     */
+    private suspend fun recordListing(merged: List<OwnedTunnel>) {
+        tunnelOwners = merged.mapNotNull { owned -> slotFor(owned.owner)?.let { owned.tunnel.tunnelId to it } }.toMap()
+        val listing = slots.filter { it.signedIn && it.tunnels != null }
+        val listedIds = merged.map { it.tunnel.tunnelId }.toSet()
+        val kept = savedHosts.filter { saved -> saved.tunnel.tunnelId !in listedIds && listing.none { it === slotFor(saved.owner) } }
+        // Saved as never online: whether a host is up is only ever what its account lists now.
+        val next = kept + merged.map { SavedTunnelHost(it.owner, it.tunnel.copy(hostConnectionCount = 0)) }
+        if (next != savedHosts) {
+            savedHosts = next
+            trySaveRecords()
+        }
+    }
+
+    /** The slot an owner login names: null is slot #1 (a host saved before its login was known), and an unknown login is no slot. */
+    private fun slotFor(owner: String?): AccountSlot? = if (owner == null) primary else slots.firstOrNull { it.isLogin(owner) }
+
+    /**
+     * The account a tunnel host belongs to: the one the last listing tagged it with, else the one it was saved with. With a single account
+     * that account owns every tunnel host, as it always has. Null when no account held owns it: then nothing may connect to it.
+     */
+    private fun ownerSlotOf(tunnelId: String): AccountSlot? =
+        tunnelOwners[tunnelId]?.takeIf { owner -> slots.any { it === owner } }
+            ?: savedHosts.firstOrNull { it.tunnel.tunnelId == tunnelId }?.let { slotFor(it.owner) }
+            ?: primary.takeIf { !multiAccount }
+
+    /** Every account, for the screens, once there is more than one. */
+    private fun accountViews(): List<GitHubAccountView> =
+        if (!multiAccount) emptyList() else slots.map { GitHubAccountView(it.login, it.signedIn, it.problem, it.token?.expiresAt, it.token?.refresh != null) }
+
+    /** The remembered hosts of the accounts that are signed out, by name. */
+    private fun signedOutEntries(): List<HostEntry> =
+        if (!multiAccount) {
+            emptyList()
+        } else {
+            savedHosts.filter { saved -> slotFor(saved.owner)?.signedIn == false }
+                .sortedBy { it.tunnel.name.lowercase() }
+                .map { HostEntry(it.tunnel, isLastUsed = false, account = it.owner ?: primary.login) }
+        }
+
+    /** Every tunnel host known to belong to [slot]: listed now, saved, or tagged by the last listing. */
+    private fun knownTunnelIds(slot: AccountSlot): Set<String> =
+        slot.tunnels.orEmpty().map { it.tunnelId }.toSet() +
+            savedHosts.filter { slotFor(it.owner) === slot }.map { it.tunnel.tunnelId } +
+            tunnelOwners.filterValues { it === slot }.keys
+
+    /** Shows the accounts as they are now: the list holds only signed-in accounts' hosts, and the signed-out ones' are listed apart. */
+    private fun republishAccounts() {
+        _hosts.update { catalog ->
+            if (!anySignedIn) return@update catalog
+            val list = catalog.list
+            val relisted = if (list is HostList.Loaded || list is HostList.Empty) {
+                val hosts = ordered(mergedTunnels(), lastId)
+                if (hosts.isEmpty()) HostList.Empty else HostList.Loaded(hosts)
+            } else {
+                list
+            }
+            val shown = primary.token ?: slots.firstNotNullOfOrNull { it.token }
+            catalog.copy(
+                list = relisted, accounts = accountViews(), signedOutHosts = signedOutEntries(),
+                tokenExpiresAt = shown?.expiresAt, renews = shown?.refresh != null,
+            )
+        }
+    }
+
+    /**
+     * GitHub no longer accepts [slot]'s sign-in. With another account still signed in only [slot] is signed out ([degradeAccount]); when it
+     * was the last one, it is the sign-out a single account has always had. True when the app is still signed in afterwards.
+     */
+    private suspend fun accountRefused(slot: AccountSlot, notice: String): Boolean {
+        if (slots.any { it !== slot && it.signedIn }) {
+            degradeAccount(slot, notice)
+            return true
+        }
+        val hasDirect = (_state.value as? AppState.Connected)?.host is HostRef.Direct || _connectedHosts.value.any { it.host is HostRef.Direct }
+        if (hasDirect) dropSignInKeepingConnection() else endSignIn(notice)
+        return false
+    }
+
+    /**
+     * Signs one account out while another stays signed in: its token is forgotten (in memory and at rest), its connected hosts are left
+     * (their push registrations taken back first, and their saved session list wiped), and its hosts stay listed as signed out until it is
+     * signed in again or removed. Nothing of any other account changes. Not cancellable, for the same reason as [endSignIn].
+     */
+    private suspend fun degradeAccount(slot: AccountSlot, why: String?) = withContext(NonCancellable) {
+        val ids = knownTunnelIds(slot)
+        val gone = liveHosts().filter { it.host is HostRef.Tunnel && (it.host.id in ids || ownerSlotOf(it.host.id) === slot) }
+        slot.drop(why ?: SIGNED_OUT)
+        if (slot === primary) safeClear() else trySaveRecords()
+        gone.forEach { pushHooks.hostRemoved(it.host.id, it.session) }
+        (ids - gone.map { it.host.id }.toSet()).forEach { pushHooks.hostRemoved(it, null) }
+        if (gone.isNotEmpty()) leaveHosts(gone)
+        try {
+            sessionCache?.clearIfFor(ids + gone.map { it.host.id })
+        } catch (_: IOException) {
+            // A list that cannot be removed now is dropped at the next load that finds it unreadable or for another host.
+        }
+        tunnelOwners = tunnelOwners.filterValues { it !== slot }
+        republishAccounts()
+    }
+
+    /** Stops [gone] for good and moves the screen to a host that is still connected, or to the host list when none is. */
+    private suspend fun leaveHosts(gone: List<ConnectedHost>) {
+        gone.forEach { it.session.stopAndForget() }
+        moveOffHosts(gone.map { it.host.id }.toSet())
+    }
+
+    @Synchronized
+    private fun moveOffHosts(ids: Set<String>) {
+        val remaining = _connectedHosts.value.filter { it.host.id !in ids }
+        val current = _state.value as? AppState.Connected
+        if (current != null && current.host.id in ids) {
+            cancelDiffJob()
+            if (remaining.isEmpty()) {
+                cancelWatchJob()
+                forgetExpansions()
+                _connectedHosts.value = emptyList()
+                showHosts(from = current)
+            } else {
+                _connectedHosts.value = remaining
+                val next = remaining.last()
+                _state.compareAndSet(current, AppState.Connected(next.host, next.session))
+                launchWatch()
+            }
+        } else {
+            _connectedHosts.value = remaining
+            launchWatch()
         }
     }
 
     /** The tunnel hosts as the catalog lists them: the last used first, then the online ones, then by name. */
-    private fun ordered(tunnels: List<TunnelInfo>, last: String?): List<HostEntry> =
+    private fun ordered(tunnels: List<OwnedTunnel>, last: String?): List<HostEntry> =
         tunnels
-            .sortedWith(compareByDescending<TunnelInfo> { it.tunnelId == last }.thenByDescending { it.isOnline }.thenBy { it.name.lowercase() })
-            .map { HostEntry(it, isLastUsed = it.tunnelId == last) }
+            .sortedWith(compareByDescending<OwnedTunnel> { it.tunnel.tunnelId == last }.thenByDescending { it.tunnel.isOnline }.thenBy { it.tunnel.name.lowercase() })
+            .map { HostEntry(it.tunnel, isLastUsed = it.tunnel.tunnelId == last, account = it.owner) }
 
     /** Puts the catalog's last-used marks and order in step with [lastId], after a switch that did not pass through the host list. */
     private fun republishLastUsed() {
         _hosts.update { catalog ->
             val list = catalog.list
-            val remarked = if (list is HostList.Loaded) HostList.Loaded(ordered(list.hosts.map { it.tunnel }, lastId)) else list
+            val remarked = if (list is HostList.Loaded) HostList.Loaded(ordered(list.hosts.map { OwnedTunnel(it.tunnel, it.account) }, lastId)) else list
             catalog.copy(list = remarked, direct = directEntries(), autoConnectPending = autoConnectPending.get())
         }
     }
@@ -1959,20 +2446,43 @@ class AppController(
     @Synchronized
     private fun launchWatch() {
         watchJob?.cancel()
-        val watched = allLiveSessions()
+        val watched = liveHosts()
         if (watched.isEmpty()) return
         watchJob = scope.launch {
-            watched.forEach { session ->
+            watched.forEach { entry ->
                 launch {
-                    session.connection.collect { connection ->
-                        val stillCurrent = allLiveSessions().any { it === session }
+                    entry.session.connection.collect { connection ->
+                        val stillCurrent = allLiveSessions().any { it === entry.session }
                         if (stillCurrent && connection is ConnState.Failed && connection.cause is DevTunnelsException.AuthExpired) {
-                            val hasDirect = _connectedHosts.value.any { it.host is HostRef.Direct }
-                            if (hasDirect) dropSignInKeepingConnection() else endSignIn("GitHub no longer accepts this sign-in. Sign in again.")
+                            // With more than one account, only the account the host belongs to was refused: the others carry on.
+                            val owner = (entry.host as? HostRef.Tunnel)?.let { ownerSlotOf(it.id) }
+                            if (multiAccount && owner != null && slots.any { it !== owner && it.signedIn }) {
+                                degradeAccount(owner, "GitHub no longer accepts this sign-in. Sign in again.")
+                            } else {
+                                val hasDirect = _connectedHosts.value.any { it.host is HostRef.Direct }
+                                if (hasDirect) dropSignInKeepingConnection() else endSignIn("GitHub no longer accepts this sign-in. Sign in again.")
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+
+    /** Forgets every account: slot #1 is emptied (and kept, see [slots]), the others go, and so does what was saved about their hosts. */
+    private suspend fun forgetAccounts() {
+        cancelAddAccountJob()
+        val first = primary
+        first.drop(null)
+        first.login = null
+        slots = listOf(first)
+        signedInLogin = null
+        savedHosts = emptyList()
+        tunnelOwners = emptyMap()
+        try {
+            accountStore.clear()
+        } catch (_: IOException) {
+            // The tokens in it are wiped with its key at the next sign-in's save; nothing reads them meanwhile.
         }
     }
 
@@ -1995,9 +2505,7 @@ class AppController(
         cancelDiffJob()
         interaction.set(false)
         autoConnectPending.set(false)
-        token = null
-        signedInLogin = null
-        refusedRefresh = null
+        forgetAccounts()
         safeClear()
         // The host list stayed tappable while the disk was written, so a connection may have been made meanwhile: it is displaced, and stopped.
         val displaced = _state.getAndUpdate { AppState.SignedOut(SignInStep.Idle, notice, offerRevoke) }
@@ -2020,9 +2528,7 @@ class AppController(
         pushHooks.signedOut(liveHosts())
         interaction.set(false)
         autoConnectPending.set(false)
-        token = null
-        signedInLogin = null
-        refusedRefresh = null
+        forgetAccounts()
         safeClear()
         val tunnels = _connectedHosts.value.filter { it.host is HostRef.Tunnel }
         val directs = _connectedHosts.value.filter { it.host is HostRef.Direct }
@@ -2093,6 +2599,12 @@ class AppController(
 
     private companion object {
         const val MAX_REMEMBERED_CHATS = 20
+
+        /** Why a remembered account's hosts are not listed when it was signed out on purpose. */
+        const val SIGNED_OUT = "Signed out."
+
+        /** A tunnel host no account held owns: nothing may connect to it, with any account's token. */
+        const val NO_OWNING_ACCOUNT = "No signed-in GitHub account owns this host."
 
         /** What a GitHub login can be (letters, digits and single hyphens, at most 39): anything else is not shown. */
         val GITHUB_LOGIN = Regex("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")

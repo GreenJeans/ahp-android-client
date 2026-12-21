@@ -51,6 +51,7 @@ import dev.ahpclient.security.dataStoreFor
 import dev.ahpclient.security.DirectHostVault
 import dev.ahpclient.security.FileBlobStore
 import dev.ahpclient.security.KeystoreSecureBox
+import dev.ahpclient.security.SealedGitHubAccountStore
 import dev.ahpclient.security.BiometricApprovalGate
 import dev.ahpclient.tunnel.DemoSocketOpener
 import java.io.File
@@ -218,7 +219,19 @@ class AppContainer(context: Context) {
             pushHooks = push,
             // Asked only when the tunnel list is empty, to say which account was searched.
             accountLogin = auth::login,
+            accountStore = githubAccounts,
+            // Personal and work: the case the screens are written for.
+            maxAccounts = 2,
         )
+    }
+
+    /**
+     * The GitHub accounts after the first (slot #1 stays in the token vault), with the account each tunnel host belongs to. Their own
+     * Keystore key and file: signing slot #1 out destroys the token vault's key, and the other accounts must outlive that.
+     */
+    private val githubAccounts by lazy {
+        val file = appContext.preferencesDataStoreFile("ahp_github_accounts")
+        SealedGitHubAccountStore(KeystoreSecureBox("ahp-android-client.github-accounts-key.v1"), DataStoreBlobStore(DataStoreBlobStore.dataStoreFor(file, ioScope)))
     }
 
     /** Each host's Web Push keys, sealed at rest, read by the push service to open a message. */

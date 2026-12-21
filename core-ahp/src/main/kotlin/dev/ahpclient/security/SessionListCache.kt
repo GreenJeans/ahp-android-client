@@ -68,6 +68,32 @@ class SessionListCache(private val box: SecureBox, private val store: BlobStore)
     /** Removes the saved list. Sign-out calls this beside the vault wipe, so that no session title stays on the phone. */
     suspend fun clear() = lock.withLock { store.delete() }
 
+    /**
+     * Removes the saved list if it was saved for one of [tunnelIds] (or cannot be read), and leaves another host's alone. Signing one GitHub
+     * account out calls this for that account's hosts, so none of their session titles outlives the sign-in while another account's list stays.
+     */
+    suspend fun clearIfFor(tunnelIds: Set<String>) = lock.withLock {
+        val blob = try {
+            store.read()
+        } catch (_: IOException) {
+            return@withLock
+        } ?: return@withLock
+        val plain = try {
+            box.open(blob, AAD)
+        } catch (_: VaultCryptoException) {
+            discard()
+            return@withLock
+        }
+        val heldFor = try {
+            (Ahp.json.parseToJsonElement(plain.decodeToString()) as? JsonObject)?.string("tunnelId")
+        } catch (_: IllegalArgumentException) {
+            null
+        } finally {
+            plain.fill(0)
+        }
+        if (heldFor == null || heldFor in tunnelIds) discard()
+    }
+
     private suspend fun discard() {
         try {
             store.delete()
