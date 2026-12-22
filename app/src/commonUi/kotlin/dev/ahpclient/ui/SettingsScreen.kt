@@ -49,6 +49,7 @@ import dev.ahpclient.push.PushToggleView
 import dev.ahpclient.app.DirectEntry
 import dev.ahpclient.app.GitHubAccountView
 import dev.ahpclient.direct.DirectHost
+import dev.ahpclient.direct.HostExportCodec
 import dev.ahpclient.state.AiProviderKind
 import dev.ahpclient.state.GoogleAiConfig
 import dev.ahpclient.state.QuickReplies
@@ -97,6 +98,8 @@ fun SettingsScreen(
     onEditHost: (suspend (DirectHost, String, String, String?) -> String?)? = null,
     /** Whether a token is saved for the direct host with that id, for the edit form to say so. */
     hasToken: suspend (String) -> Boolean = { false },
+    /** The system's file screens, for exporting and importing the hosts added by address. Null hides both buttons. */
+    hostFiles: HostFileDriver? = null,
     /** The id of the host connected now, of either kind; null with none. Signing out or removing that host ends its connection, and the dialogs say so. */
     connectedId: String? = null,
     monitorEnabled: Boolean = false,
@@ -155,7 +158,7 @@ fun SettingsScreen(
         ) {
             HostsSection(
                 signedIn, tokenExpiresAt, renews, onSignIn, onSignOut, direct, onAddHost, onRemoveHost, connectedId, onEditHost, hasToken,
-                AccountControls(accounts, maxAccounts, onAddAccount, onSignOutAccount, onRemoveAccount),
+                AccountControls(accounts, maxAccounts, onAddAccount, onSignOutAccount, onRemoveAccount), hostFiles,
             )
             SectionHeader("Display")
             TileCard(shape = connectedShape(0, 4)) { TilePadding { ThemeRow(theme, onTheme) } }
@@ -495,6 +498,7 @@ private fun HostsSection(
     onEditHost: (suspend (DirectHost, String, String, String?) -> String?)?,
     hasToken: suspend (String) -> Boolean,
     accountControls: AccountControls = AccountControls(),
+    hostFiles: HostFileDriver? = null,
 ) {
     var adding by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -564,6 +568,7 @@ private fun HostsSection(
             Text("Add a host by address")
         }
     }
+    if (hostFiles != null) HostFileButtons(hostFiles, canExport = direct.any { HostExportCodec.isExportable(it.host) })
     if (adding && onAddHost != null) {
         AddHostDialog(onDismiss = { adding = false }, onAdd = onAddHost, onAdded = { adding = false })
     }

@@ -29,8 +29,12 @@ import dev.ahpclient.auth.Secret
 import dev.ahpclient.direct.DirectHost
 import dev.ahpclient.direct.DirectHostCodec
 import dev.ahpclient.direct.DirectHostStore
+import dev.ahpclient.direct.ExportedHost
 import dev.ahpclient.direct.HostAddress
 import dev.ahpclient.direct.HostAddressCheck
+import dev.ahpclient.direct.HostExportCodec
+import dev.ahpclient.direct.HostExportEntry
+import dev.ahpclient.direct.HostExportRead
 import dev.ahpclient.direct.InMemoryDirectHostStore
 import dev.ahpclient.security.AccountRecords
 import dev.ahpclient.security.DirectHostVault
@@ -649,22 +653,99 @@ class AppController(
         val secret = token.trim()
         return try {
             if (secret.isNotEmpty()) (directVault ?: return AddHostResult.NotSaved).put(host.id, Secret(secret))
-            try {
-                directStore.save(current + host)
-            } catch (e: IOException) {
-                // The token is not kept for a host that was not added.
-                try { directVault?.remove(host.id) } catch (_: IOException) {} catch (_: VaultCryptoException) {}
-                throw e
-            }
-            directHosts = current + host
-            consentFor(host).load()
-            publishDirect()
+            fileDirectHosts(listOf(host))
             AddHostResult.Added(host)
         } catch (_: IOException) {
             AddHostResult.NotSaved
         } catch (_: VaultCryptoException) {
             AddHostResult.NotSaved
         }
+    }
+
+    /**
+     * Saves [added], new hosts whose tokens are already in the vault, after the ones held, and lists them. Each has its permission read,
+     * which for a new id is none.
+     *
+     * @throws IOException when they cannot be saved: none is added, and their tokens are taken back out of the vault.
+     */
+    private suspend fun fileDirectHosts(added: List<DirectHost>) {
+        val all = directHosts + added
+        try {
+            directStore.save(all)
+        } catch (e: IOException) {
+            // The token is not kept for a host that was not added.
+            added.forEach { host ->
+                try { directVault?.remove(host.id) } catch (_: IOException) {} catch (_: VaultCryptoException) {}
+            }
+            throw e
+        }
+        directHosts = all
+        added.forEach { consentFor(it).load() }
+        publishDirect()
+    }
+
+    /**
+     * The hosts added by address as a hosts file ([HostExportCodec]), **with their connection tokens in the clear**: a file without them
+     * could not restore a host that asks for one. The built-in demo is left out. Ids and permissions are not in it.
+     *
+     * @throws IOException when the tokens cannot be read, rather than make a file that quietly lacks them.
+     * @throws VaultCryptoException likewise.
+     */
+    suspend fun exportHosts(): String {
+        val hosts = directHosts.filter(HostExportCodec::isExportable).map { ExportedHost(it.name, it.url, directVault?.get(it.id)) }
+        return HostExportCodec.encode(hosts, now())
+    }
+
+    /**
+     * Adds the hosts of a hosts file on the terms of [addDirectHost]: each address is checked, one already saved is skipped, and no more
+     * than [DirectHostCodec.MAX_HOSTS] are kept. Each gets a new id and its token goes into the vault. Whatever the file says, an added
+     * host starts with no permission to act. What cannot be added is counted and never stops the rest.
+     *
+     * Once begun it runs to its end even if the caller goes away, so no token is left in the vault for a host that was never saved.
+     */
+    suspend fun importHosts(json: String): ImportSummary {
+        if (directSessions == null) return ImportSummary.Refused("Adding a host by its address is not available here.")
+        val entries = when (val read = HostExportCodec.decode(json)) {
+            is HostExportRead.Refused -> return ImportSummary.Refused(read.reason)
+            is HostExportRead.Entries -> read.entries
+        }
+        return withContext(NonCancellable) {
+            val held = directHosts
+            val urls = held.mapTo(HashSet()) { it.url }
+            val added = ArrayList<DirectHost>()
+            val invalid = ArrayList<HostExportEntry.Invalid>()
+            var alreadyPresent = 0
+            var overLimit = 0
+            var notSaved = 0
+            for (entry in entries) {
+                val host = when (entry) {
+                    is HostExportEntry.Invalid -> { invalid += entry; continue }
+                    is HostExportEntry.Valid -> entry.host
+                }
+                if (host.url in urls) { alreadyPresent++; continue }
+                if (held.size + added.size >= DirectHostCodec.MAX_HOSTS) { overLimit++; continue }
+                val new = DirectHost(DirectHost.ID_PREFIX + randomUuid(), host.name, host.url)
+                if (host.token != null && !keepToken(new.id, host.token)) { notSaved++; continue }
+                urls += new.url
+                added += new
+            }
+            val saved = added.isEmpty() || try {
+                fileDirectHosts(added)
+                true
+            } catch (_: IOException) {
+                false
+            }
+            ImportSummary.Done(if (saved) added.size else 0, alreadyPresent, invalid, overLimit, if (saved) notSaved else notSaved + added.size)
+        }
+    }
+
+    /** Puts [token] in the vault for the host with [id]; false when it cannot be kept. */
+    private suspend fun keepToken(id: String, token: Secret): Boolean = try {
+        directVault?.put(id, token) != null
+    } catch (_: IOException) {
+        false
+    } catch (_: VaultCryptoException) {
+        false
     }
 
     /** What [editDirectHost] came to. */
