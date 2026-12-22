@@ -97,7 +97,7 @@ fun openLinkOnIos(raw: String): Boolean {
     return true
 }
 
-private fun topViewController(): UIViewController? {
+internal fun topViewController(): UIViewController? {
     val app = UIApplication.sharedApplication
     val scenes = app.connectedScenes
     val windowScene = scenes.firstOrNull { it is UIWindowScene } as? UIWindowScene

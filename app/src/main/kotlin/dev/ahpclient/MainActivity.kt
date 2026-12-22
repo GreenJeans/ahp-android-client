@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import dev.ahpclient.monitor.EXTRA_OPEN_INBOX
 import dev.ahpclient.monitor.EXTRA_SESSION_URI
 import dev.ahpclient.monitor.EXTRA_PUSH_HOST_ID
@@ -25,9 +26,12 @@ import java.security.MessageDigest
 import dev.ahpclient.app.MonitorToggle
 import dev.ahpclient.state.FinishedWatch
 import dev.ahpclient.ui.FinishedAlertsUi
+import dev.ahpclient.ui.HostFiles
 import dev.ahpclient.ui.AppRoot
 import dev.ahpclient.ui.copyToClipboard
 import dev.ahpclient.ui.openInBrowser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 // A FragmentActivity because the device check that stands in front of tool approvals (BiometricPrompt) needs one.
 class MainActivity : FragmentActivity() {
@@ -97,6 +101,7 @@ class MainActivity : FragmentActivity() {
         super.onStart()
         container.inForeground = true
         container.clearMonitorWarning()
+        lifecycleScope.launch(Dispatchers.IO) { HostFiles.dropOldShared(applicationContext) }
         container.approvalGate.attach(this)
         // The GitHub flavor never uses Play Billing (Pro is included), so there is no purchase sheet to host.
         if (!BuildConfig.GITHUB_BUILD) {

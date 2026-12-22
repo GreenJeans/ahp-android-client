@@ -4,6 +4,10 @@ import dev.ahpclient.auth.GitHubDeviceAuth
 import dev.ahpclient.auth.GitHubToken
 import dev.ahpclient.auth.Secret
 import dev.ahpclient.direct.DirectHost
+import dev.ahpclient.direct.ExportedHost
+import dev.ahpclient.direct.HostExportCodec
+import dev.ahpclient.direct.HostExportEntry
+import dev.ahpclient.direct.HostExportRead
 import dev.ahpclient.direct.InMemoryDirectHostStore
 import dev.ahpclient.security.DirectHostVault
 import dev.ahpclient.security.FakeBox
@@ -18,11 +22,13 @@ import dev.ahpclient.state.HostScript
 import dev.ahpclient.state.HostSession
 import dev.ahpclient.state.ScriptedConnector
 import dev.ahpclient.state.fixture
+import dev.ahpclient.tunnel.DemoAhpHost
 import dev.ahpclient.tunnel.DevTunnelsClient
 import com.microsoft.agenthostprotocol.generated.Implementation
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -1003,6 +1009,184 @@ class AppControllerDirectHostsTest {
             assertEquals(null, dev.ahpclient.state.MasterSwitch.prompt(view, laptop.id, laptop.name, true))
             assertEquals(dev.ahpclient.state.RootWriteResult.NotAllowed, controller.setAutomationsEnabled(dev.ahpclient.state.HostWideConfirmation(laptop.id, true)))
             assertTrue(sentDispatches().isEmpty())
+        }
+    }
+
+    private fun hostsFile(vararg entries: String) = """{"format":"hostline-hosts","version":1,"hosts":[${entries.joinToString(",")}]}"""
+
+    @Test
+    fun `an export holds each host with its token and neither the demo host nor any id`() = runTest {
+        val demo = DirectHost("direct:33333333-cccc", DemoAhpHost.NAME, DemoAhpHost.URL)
+        withRig(saved = listOf(laptop, demo, other), tokens = mapOf(laptop.id to "tok-1")) {
+            controller.start()
+            awaitHosts()
+
+            val text = controller.exportHosts()
+
+            val read = assertIs<HostExportRead.Entries>(HostExportCodec.decode(text))
+            assertEquals(
+                listOf(ExportedHost(laptop.name, laptop.url, Secret("tok-1")), ExportedHost(other.name, other.url, null)),
+                read.entries.map { assertIs<HostExportEntry.Valid>(it).host },
+            )
+            assertFalse(text.contains(DirectHost.ID_PREFIX))
+        }
+    }
+
+    @Test
+    fun `tokens that cannot be read fail the export instead of leaving them out`() = runTest {
+        withRig(saved = listOf(laptop), tokens = mapOf(laptop.id to "tok-1")) {
+            controller.start()
+            awaitHosts()
+            directBlob.readFailure = IOException("disk")
+            assertFailsWith<IOException> { controller.exportHosts() }
+        }
+    }
+
+    @Test
+    fun `an export restores the hosts on a new install, under new ids, and they connect with their tokens`() = runTest {
+        var text = ""
+        withRig(saved = listOf(laptop, other), tokens = mapOf(laptop.id to "tok-1")) {
+            controller.start()
+            awaitHosts()
+            text = controller.exportHosts()
+        }
+        withRig {
+            controller.start()
+            runCurrent()
+            controller.useDirectHosts()
+
+            assertEquals(ImportSummary.Done(2, 0, emptyList(), 0, 0), controller.importHosts(text))
+
+            val hosts = directStore.load()
+            assertEquals(listOf(laptop.name to laptop.url, other.name to other.url), hosts.map { it.name to it.url })
+            assertTrue(hosts.none { it.id == laptop.id || it.id == other.id })
+            assertEquals(hosts.toSet(), controller.hosts.value.direct.map { it.host }.toSet())
+            assertNull(directVault.get(hosts[1].id))
+            controller.connect(hosts[0])
+            assertIs<AppState.Connected>(state).session.connection.first { it == ConnState.Online }
+            assertEquals(listOf<Pair<String, String?>>(hosts[0].id to "tok-1"), tokensSeen)
+        }
+    }
+
+    @Test
+    fun `an imported host may not act, whatever the file says`() = runTest {
+        withRig {
+            controller.start()
+            runCurrent()
+            controller.useDirectHosts()
+            val claims = """"interaction":true,"management":true,"allowed":true,"consent":{"interact":true,"manage":true}"""
+
+            controller.importHosts(hostsFile("""{"id":"${laptop.id}","name":"Laptop","url":"${laptop.url}",$claims}"""))
+
+            val host = directStore.load().single()
+            assertTrue(host.id != laptop.id)
+            controller.connect(host)
+            assertIs<AppState.Connected>(state)
+            runCurrent()
+            assertFalse(controller.interactionAllowed.first())
+            assertFalse(controller.managementAllowed.first())
+            val (interact, manage) = consentSettings.getValue(host.id)
+            assertFalse(interact.saved || manage.saved)
+        }
+    }
+
+    @Test
+    fun `an import adds what it can and counts what it cannot, leaving a host already there as it was`() = runTest {
+        withRig(saved = listOf(laptop), tokens = mapOf(laptop.id to "mine")) {
+            controller.start()
+            awaitHosts()
+
+            val summary = controller.importHosts(
+                hostsFile(
+                    """{"name":"Other name","url":"192.168.1.20:9187","token":"theirs"}""",
+                    """{"name":"Public","url":"ws://8.8.8.8:9187"}""",
+                    """{"name":"New","url":"wss://new.example.com","token":"n"}""",
+                    """{"name":"New again","url":"wss://new.example.com"}""",
+                ),
+            )
+
+            val done = assertIs<ImportSummary.Done>(summary)
+            assertEquals(listOf(1, 2, 0, 0), listOf(done.added, done.alreadyPresent, done.overLimit, done.notSaved))
+            assertEquals("“Public”", done.invalid.single().label)
+            assertEquals(listOf("Laptop", "New"), directStore.load().map { it.name })
+            assertEquals("mine", directVault.get(laptop.id)?.reveal())
+        }
+    }
+
+    @Test
+    fun `an import stops at the limit and says how many were left out`() = runTest {
+        val full = List(19) { DirectHost("direct:%08d-x".format(it), "h$it", "wss://h$it.example.com") }
+        withRig(saved = full) {
+            controller.start()
+            awaitHosts()
+
+            val summary = controller.importHosts(
+                hostsFile("""{"url":"wss://a.example.com"}""", """{"url":"wss://b.example.com","token":"b"}""", """{"url":"wss://h1.example.com"}""", """{"url":"nope nope"}""", """{"url":"wss://c.example.com"}"""),
+            )
+
+            val done = assertIs<ImportSummary.Done>(summary)
+            assertEquals(listOf(1, 1, 1, 2, 0), listOf(done.added, done.alreadyPresent, done.invalid.size, done.overLimit, done.notSaved))
+            assertEquals("a.example.com", directStore.load().last().name)
+            assertNull(directBlob.blob, "no token is kept for a host left out")
+        }
+    }
+
+    @Test
+    fun `a file that is refused changes nothing`() = runTest {
+        withRig(saved = listOf(laptop)) {
+            controller.start()
+            awaitHosts()
+            assertIs<ImportSummary.Refused>(controller.importHosts("""{"format":"hostline-hosts","version":2,"hosts":[{"url":"wss://a.example.com"}]}"""))
+            assertIs<ImportSummary.Refused>(controller.importHosts("""{"format":"other","version":1,"hosts":[{"url":"wss://a.example.com"}]}"""))
+            assertEquals(listOf(laptop), directStore.load())
+        }
+    }
+
+    @Test
+    fun `an import is saved once, and one that cannot be saved adds nothing and leaves no token behind`() = runTest {
+        withRig {
+            var saves = 0
+            var fail = false
+            val store = object : dev.ahpclient.direct.DirectHostStore {
+                override suspend fun load() = emptyList<DirectHost>()
+                override suspend fun save(hosts: List<DirectHost>) {
+                    saves++
+                    if (fail) throw IOException("disk full")
+                }
+            }
+            val c = AppController(
+                GitHubDeviceAuth(baseUrl = server.url("/").toString()), github, DevTunnelsClient(serviceUrl = server.url("/").toString()), lastHost,
+                { _, _ -> error("unused") }, backgroundScope, directStore = store, directVault = directVault,
+                directSessions = DirectSessionFactory { _, _, _ -> error("unused") },
+            )
+            c.start()
+            runCurrent()
+            val file = hostsFile("""{"url":"wss://a.example.com","token":"a"}""", """{"url":"wss://b.example.com","token":"b"}""")
+
+            fail = true
+            assertEquals(ImportSummary.Done(0, 0, emptyList(), 0, 2), c.importHosts(file))
+            assertNull(directBlob.blob)
+            assertTrue(c.hosts.value.direct.isEmpty())
+
+            fail = false
+            saves = 0
+            assertEquals(ImportSummary.Done(2, 0, emptyList(), 0, 0), c.importHosts(file))
+            assertEquals(1, saves)
+        }
+    }
+
+    @Test
+    fun `a host whose token cannot be kept is not added, and the others are`() = runTest {
+        withRig {
+            controller.start()
+            runCurrent()
+            controller.useDirectHosts()
+            directBlob.readFailure = IOException("disk")
+
+            val summary = controller.importHosts(hostsFile("""{"url":"wss://a.example.com","token":"a"}""", """{"url":"wss://b.example.com"}"""))
+
+            assertEquals(ImportSummary.Done(1, 0, emptyList(), 0, 1), summary)
+            assertEquals(listOf("wss://b.example.com"), directStore.load().map { it.url })
         }
     }
 

@@ -66,7 +66,7 @@ private fun readAttachment(resolver: ContentResolver, uri: Uri): Read {
 }
 
 /** At most [limit] bytes, so a file larger than that is noticed without being held whole. */
-private fun InputStream.readUpTo(limit: Int): ByteArray {
+internal fun InputStream.readUpTo(limit: Int): ByteArray {
     val out = ByteArrayOutputStream()
     val buffer = ByteArray(8 * 1024)
     var total = 0

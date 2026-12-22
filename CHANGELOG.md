@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Export and import hosts
+- **Settings → Hosts you added → "Export hosts" / "Import hosts"**: the hosts added by address, as one JSON file (`hostline-hosts`, version 1) that can be edited by hand and restores them on another install or device. Android saves it through the system file screen or shares it; iOS uses the share sheet (which has Save to Files) and the document picker.
+- **The file holds the hosts' connection tokens, unencrypted**, and the export says so before a file is made. GitHub accounts, their tunnel hosts, permissions and the built-in demo are never in it.
+- An import adds what it can and says what it did: added, already present, invalid (with the reason) and over the 20-host limit. Imported hosts get new ids and start with no permission to act, whatever the file says. A file of another format or version is refused whole.
+
 ### Needs-you line in the sessions list (0.2.5, Android `versionCode 8`, iOS build 8)
 - The head of the sessions list says how many of the connected host's sessions wait on you ("2 sessions waiting on you on <host>"), counted from the same session list and the same test the input-needed notifications use, so the line and the notification shade agree. A session counts once however many requests it has stacked up.
 - Shown only while the host is online and its own session list has arrived; while connecting, reconnecting, offline or before the list arrives there is no line at all, never a false zero. With nobody waiting it is a quiet, non-tappable "All caught up".

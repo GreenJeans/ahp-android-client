@@ -38,6 +38,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Hands the hosts file to the app a person shares it with, and to no other: not exported, one grant for each share. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.hostfiles"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/host_file_paths" />
+        </provider>
         <!-- Runs as specialUse on Android 14+ (dataSync is cut after about six hours on Android 15) and as dataSync on 10 to 13. -->
         <service
             android:name=".monitor.MonitorService"

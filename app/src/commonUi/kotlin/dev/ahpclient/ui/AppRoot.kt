@@ -36,6 +36,8 @@ import dev.ahpclient.app.OpenChat
 import dev.ahpclient.app.SignInStep
 import dev.ahpclient.app.WriteGatePointer
 import dev.ahpclient.data.UiSettings
+import dev.ahpclient.platform.IOException
+import dev.ahpclient.security.VaultCryptoException
 import dev.ahpclient.state.ChangeStats
 import dev.ahpclient.state.ChangesetEntry
 import dev.ahpclient.state.ChatConfig
@@ -327,6 +329,23 @@ private fun Shell(
         }
     }
 
+    // Kept here, not in Settings, because Settings can be left (its host went, say) while a system file screen is still over the app.
+    var hostFileMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    val hostFiles = rememberHostFileDriver(
+        export = {
+            try {
+                controller.exportHosts()
+            } catch (_: IOException) {
+                null
+            } catch (_: VaultCryptoException) {
+                null
+            }
+        },
+        onPicked = { text -> scope.launch { hostFileMessage = controller.importHosts(text).describe() } },
+        onProblem = { hostFileMessage = it },
+    )
+    hostFileMessage?.let { HostFileResultDialog(it, onDismiss = { hostFileMessage = null }) }
+
     // The focused host's own terminals: only from the host's live root state, never a saved list.
     val hostTerminals = remember(rootState) { HostTerminalEntry.of(rootState) }
     // The focused host's automations (P7), offered only when its last `initialize` said it has them.
@@ -415,6 +434,7 @@ private fun Shell(
                     // Editing the connected host's address or token ends its connection (the controller does that); a rename does not.
                     onEditHost = editHost,
                     hasToken = controller::directHostHasToken,
+                    hostFiles = hostFiles,
                     connectedId = connected?.host?.id,
                     monitorEnabled = monitorEnabled,
                     notificationsAllowed = notificationsAllowed,

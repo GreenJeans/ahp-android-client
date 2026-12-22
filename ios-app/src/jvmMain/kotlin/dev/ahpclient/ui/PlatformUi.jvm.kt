@@ -27,6 +27,9 @@ fun PlatformBackHandler(enabled: Boolean = true, onBack: () -> Unit) = Unit
 fun rememberAttachmentPicker(onPicked: (List<ComposerAttachment>) -> Unit, onUnreadable: (String) -> Unit): AttachmentPicker? = null
 
 @Composable
+fun rememberHostFileDriver(export: suspend () -> String?, onPicked: (String) -> Unit, onProblem: (String) -> Unit): HostFileDriver? = null
+
+@Composable
 fun KeepScreenAwakeEffect(keepAwake: Boolean) = Unit
 
 @Composable
