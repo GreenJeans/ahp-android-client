@@ -1,70 +1,87 @@
-# BUILD-DONE: host import/export
+# BUILD-DONE: Needs-you age from the standing request's episode
 
-Branch `feat/host-import-export`, off public `main` 205ccd1 (#107). Built on the Windows rig. **Not pushed.**
+Branch `feat/needs-you-episode-age`, off the baseline commit `65c8f40` (public `main` 36cc24e). Built on the Windows rig. **Not pushed.**
+(This replaces the BUILD-DONE.md of the previous build, host import/export, which was in the baseline.)
 
-**Status: DONE (core, Android, iOS code).** All JVM tests pass, both Android flavors build, and the iOS Kotlin compiles for device and simulator.
-**The file flows have not been run on any device**, Android or iOS (see "Not run").
+**Status: DONE.** A "Needs you" row's age counts from when this client first saw the oldest request still pending. All tests pass. It has not been run on a device.
 
-## Commits
+## Read first: where the brief and the code differ
 
-| Commit | What |
+1. **`GlanceOrder.kt` does not exist in this tree**, and neither does any "age-in-state" or the "entered input_needed at" comment the brief quotes from it and `SessionListModel.kt`.
+   They are probably in the fork. Here the only displayed age is `SessionRow.whenText`, built in `SessionListModel.row` and shown by both the sessions list and the inbox cards. That is what changed.
+   The fork port must also give its own `GlanceOrder` the episode start.
+2. **`InboxItem.stamp` was deliberately left as `modifiedAt`.** The brief asked for the episode start there, but the stamp is never shown: `InboxReader` uses it to decide when to re-read what a session waits for.
+   With an episode start in it, a replaced request would not be re-read, the card could keep the old request's words and buttons, and the tracker would not learn of the new request. A test pins this.
+3. **The session list does not name the pending request.** `SessionSummary` has only a status; the ids are in `SessionState.inputNeeded`, which arrives only for sessions the app has subscribed to. See "Known limit".
+
+## Identity keys (`WaitingEpisodes.keyOf`)
+
+Tracking is per request; the fingerprint fallback was not needed. The age uses the oldest standing request.
+
+| Request | Key |
 |---|---|
-| `6036617` | Codec, controller methods, Settings UI, Android and iOS file flows, tests, changelog |
-| (this file) | BUILD-DONE.md |
+| Tool confirmation | chat URI + `toolCallId` |
+| Confirmation of a tool's result | the same, under a different prefix: approving a call and approving its result share a `toolCallId` but are two requests |
+| Chat input | chat URI + `ChatInputRequest.id` ("stable request identifier" in the generated type, so no text hash) |
+| Tool sign-in | chat URI + `toolCallId` |
+| Tool confirmation in a state this client does not know | the `inputNeeded` entry's `id` |
+| Unknown request kind | the raw `id`, or the whole payload if it has none |
+| Client tool execution | ignored: the protocol does not count it as input needed |
 
-## Test totals (summed from `core-ahp/build/test-results/**/*.xml`)
+## Where the tracker hooks in
 
-| Run | XML files | tests | failures | errors | skipped |
+`WaitingEpisodes` (new, `core-ahp` state; clock injectable, default `instantNow`) is owned by `HostSession` and fed by the two existing stores. No new host subscription, read or polling.
+
+- `RootStore.mutate` → `onSessions`: starts an episode when the list first says a session waits, and drops it when it stops waiting or is gone. A list restored from the phone's cache starts nothing.
+- `SessionStore.seed` / `apply` → `onRequests`: names the requests. The first naming inherits the start the list gave; after that a new id starts now, and a cleared one is dropped.
+- Output: `HostSession.episodes.since` → `HostSessionEntry.waitingSince` (set in `AppRoot`) → `SessionListModel.row`. With no stamp the row falls back to `modifiedAt`.
+- `WaitingEpisodesByHost`, held by the Android and iOS containers, keeps a host's clocks when the user leaves it and connects again. In memory only.
+
+Rows ordered by "Created" still show the creation date, waiting or not. Sort order, finished rows, RecentFolders, counts and notifications are unchanged.
+
+## Known limit
+
+If a request is replaced while the session is not subscribed **and** the list never shows it leaving "needs input" (for example during a dropped connection), the row keeps the earlier start until the session is next read: by opening it, by the inbox, or by the background notifier.
+Fixing that would need extra reads, which the brief rules out, or the upstream `requestedAt`.
+
+## Tests (summed from the JUnit XMLs)
+
+| Module | XML files | tests | failures | errors | skipped |
 |---|---|---|---|---|---|
-| Baseline, 205ccd1 | 145 | **1,836** | 0 | 0 | 0 |
-| With `6036617` | 147 | **1,857** | 0 | 0 | 0 |
+| `:core-ahp:test` | 148 | **1,872** | 0 | 0 | 0 |
+| `:app:test` | 0 | 0 | 0 | 0 | 0 |
 
-21 new tests: `HostExportCodecTest` 9, `AppControllerDirectHostsTest` +9, `ImportSummaryTest` 3. No existing test was changed.
+- 1,872 = the brief's baseline of 1,857 + 15 new, all in `WaitingEpisodesTest`. The baseline was not re-run here. No existing test was changed.
+- `:app:test` passes but is empty: the app module has no unit test sources (Gradle reports NO-SOURCE), only instrumented tests.
+- The run used 4 test JVMs through an init script outside the repo.
 
-Also green: `:core-ahp:check` (includes the coverage gate), `:app:assembleGithubDebug`, `:app:assemblePlayDebug`,
-`:app:compile{Github,Play}DebugAndroidTestKotlin`, `:ios-app:compileKotlinJvm`, `:ios-app:compileKotlinIosArm64`, `:ios-app:compileKotlinIosSimulatorArm64`.
-The final run split the test classes over 4 JVMs with a throwaway init script outside the repo; no build file changed.
+| Required test | In `WaitingEpisodesTest` |
+|---|---|
+| 1. Age from first appearance | `a waiting row counts from the request's first appearance, not from modifiedAt` |
+| 2. Unrelated change does not reset | `an unrelated change while the same request stands does not reset the clock` |
+| 3. Replaced request | `a request replaced by a different one starts a new episode` |
+| 4. Cleared, then new | `a cleared request removes the stamp and a later one starts fresh` |
+| Oldest wins | `the oldest standing request is the one that counts` |
 
-APK (debug, github flavor): `app/build/outputs/apk/github/debug/app-github-debug.apk`
-sha256 `92a88e898c89ca7dfd945573bfb6751ef314a6dbea38e3b6dd8e3c052f17eb95`
+Also compiled: `:app:compile{Github,Play}DebugAndroidTestKotlin` and `:ios-app:compileKotlinIosSimulatorArm64`.
+**Not run:** the Android instrumented tests, and the app itself on Android or iOS. The wiring in `AppRoot`, `SessionsDrawer` and the two containers is compiled only.
 
-## Not run
+## PORT-MANIFEST (every file changed vs the baseline)
 
-- **Android instrumented tests**: `HostFilesUiTest` (6 tests) compiles but was not run. A phone was attached over wireless adb; it was left alone,
-  because a test run replaces, and can remove, the app installed on it.
-- **iOS**: compiled only. There was no Xcode link, simulator or device. The share sheet and document picker need a hand check on iPhone and iPad.
-- **By hand on Android, worth doing**: save, share (to Drive or mail), import, and cancel out of each system screen.
-
-## Deviations from the brief
-
-1. **`exportHosts()` and `importHosts()` are `suspend`.** The vault and the store are suspend APIs, so the brief's plain signatures were not possible.
-2. **`exportHosts()` throws** (`IOException`, `VaultCryptoException`) when the vault store cannot be read, instead of writing a file that silently lacks tokens.
-   Shared UI turns that into a message. If the vault finds its blob undecryptable it discards it (existing behaviour), and hosts then export without tokens.
-3. **The driver seam follows `rememberAttachmentPicker`, not `StoreBillingDriver`/`SecureBox`.** `HostFileDriver` is an interface in shared UI, with a
-   `rememberHostFileDriver` per platform. That is the app's existing seam for system file screens, and on Android the result survives the activity being recreated.
-4. **`ImportSummary` has a count the brief does not list**: `notSaved`, for usable entries this device could not store.
-
-## Design questions I answered myself
-
-- **D1. Save and share on Android are two buttons** in the warning dialog. iOS has Share only, since its share sheet includes Save to Files.
-- **D2. A shared file sits unencrypted in the app's private cache on Android**, because the receiving app reads it later. It is replaced by the next share, and
-  deleted when the app comes on screen more than an hour later. It is served by a non-exported `FileProvider` limited to that one folder. On iOS the
-  temporary file is deleted when the share sheet finishes. "Save to a file" makes no temporary copy.
-- **D3. The export text is made only after a destination is chosen** for Save, so tokens never enter Android's saved instance state.
-- **D4. An unquoted (non-string) token makes the entry invalid**, instead of adding the host without it. Empty, null or absent means tokenless.
-- **D5. Messages never repeat an address or quote the file**, since either may hold a token. Invalid entries are named by host name, or "Entry N".
-- **D6. A URL repeated inside one file** counts as already present; the first one wins. An existing host's name and token are never overwritten.
-- **D7. Entries past the limit are still checked**, so a duplicate or invalid one is counted as that, not as over the limit.
-- **D8. A saved host list that fails to write** undoes the import: nothing added, tokens removed from the vault, all counted as not saved.
-- **D9. An import runs to its end once started**, even if the screen goes away, so no token is orphaned in the vault.
-- **D10. Limits and leniency**: files over 1 MB or not UTF-8 are not read; a byte order mark is accepted; unknown fields are ignored (that is also what
-  keeps permission claims out). At most 20 invalid reasons are shown, then "and N more".
-- **D11. "Export hosts" is disabled** when the demo host is the only one, or there are none.
-- **D12. Refactor**: the save step of `addDirectHost` moved into `fileDirectHosts`, which import also uses, so the two share one path.
-
-## For the coordinator to decide
-
-- **Privacy text.** `docs/privacy-policy.md` and in-app About → Privacy describe tokens as encrypted on the device. Neither mentions that the person can now export
-  them unencrypted. I left both alone as outside the brief; they probably want a sentence before release.
-- **Device check before export.** Export is not behind biometrics. The brief asks only for the warning.
-- The version was not bumped; the changelog entry is under Unreleased.
+| File | Change |
+|---|---|
+| `core-ahp/src/main/kotlin/dev/ahpclient/state/WaitingEpisodes.kt` | **new**: tracker, keys, per-host holder |
+| `core-ahp/src/main/kotlin/dev/ahpclient/state/RootStore.kt` | feeds the list to the tracker |
+| `core-ahp/src/main/kotlin/dev/ahpclient/state/SessionStore.kt` | feeds `inputNeeded` to the tracker |
+| `core-ahp/src/main/kotlin/dev/ahpclient/state/HostSession.kt` | `episodes` parameter (before `note`), passed to both stores |
+| `core-ahp/src/main/kotlin/dev/ahpclient/state/SessionFilter.kt` | `HostSessionEntry.waitingSince` |
+| `core-ahp/src/main/kotlin/dev/ahpclient/state/SessionListModel.kt` | `whenText` of a waiting row |
+| `core-ahp/src/main/kotlin/dev/ahpclient/state/Inbox.kt` | passes `waitingSince` to the row; `stamp` doc |
+| `core-ahp/src/main/kotlin/dev/ahpclient/state/RelativeTime.kt` | `format` overload taking an `Instant` |
+| `core-ahp/src/test/kotlin/dev/ahpclient/state/WaitingEpisodesTest.kt` | **new**: 15 tests |
+| `app/src/commonUi/kotlin/dev/ahpclient/ui/AppRoot.kt` | collects `episodes.since`, stamps the entries |
+| `app/src/commonUi/kotlin/dev/ahpclient/ui/SessionsDrawer.kt` | `waitingSince` parameter, for the "Waiting on you" filter and the single-host list |
+| `app/src/main/kotlin/dev/ahpclient/AppContainer.kt` | one tracker per host |
+| `ios-app/src/iosMain/kotlin/dev/ahpclient/IosAppContainer.kt` | the same |
+| `CHANGELOG.md` | Unreleased entry |
+| `BUILD-DONE.md` | this file |

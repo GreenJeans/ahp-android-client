@@ -156,9 +156,11 @@ class HostSession(
     private val network: StateFlow<NetworkState> = NetworkState.ALWAYS_AVAILABLE,
     cache: SessionListCache? = null,
     cacheKey: String? = null,
+    /** Since when this host's sessions have waited on the person. Given from outside so that it can outlive this session (see [WaitingEpisodesByHost]). */
+    val episodes: WaitingEpisodes = WaitingEpisodes(),
     private val note: (String) -> Unit = {},
 ) : ManagementCommands {
-    val root = RootStore()
+    val root = RootStore(episodes)
 
     /** What this host has refused on this connection, so the app stops offering it (see [HostRefusals]). Memory only; it goes with this session. */
     val refusals = HostRefusals()
@@ -438,7 +440,7 @@ class HostSession(
 
     /** The store for [uri], subscribing now if online or on the next connection. Pair every call with [closeSession]. */
     fun openSession(uri: String): SessionStore {
-        val store = platformSynchronized(sessions) { sessions.getOrPut(uri) { SessionStore(uri) }.also { it.openers++ } }
+        val store = platformSynchronized(sessions) { sessions.getOrPut(uri) { SessionStore(uri, episodes) }.also { it.openers++ } }
         scope.launch {
             try {
                 subscribeLock.withLock { subscribeIfNeeded(current ?: return@launch, store) }

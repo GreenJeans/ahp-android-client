@@ -60,6 +60,7 @@ import dev.ahpclient.state.DirectHostConnector
 import dev.ahpclient.state.HostSession
 import dev.ahpclient.state.InteractResult
 import dev.ahpclient.state.TunnelHostConnector
+import dev.ahpclient.state.WaitingEpisodesByHost
 import dev.ahpclient.tunnel.DevTunnelsClient
 import dev.ahpclient.tunnel.MethodLoggingSocketOpener
 import dev.ahpclient.tunnel.OkHttpSocketOpener
@@ -168,6 +169,9 @@ class AppContainer(context: Context) {
         }
     }
 
+    /** Held here, not by a connection: how long a session has waited is kept when its host is left and connected to again. */
+    private val waitingEpisodes = WaitingEpisodesByHost()
+
     val controller: AppController by lazy {
         val devTunnels = DevTunnelsClient(http, userAgent = "ahp-android-client/$versionName")
         val gateway = TunnelGateway(withWireLog(OkHttpSocketOpener(wsHttp)))
@@ -182,7 +186,7 @@ class AppContainer(context: Context) {
                 HostSession(
                     // The tier, plus the Notifications consent of this host when it is on (and Pro is unlocked): see PushCoordinator.
                     TunnelHostConnector(devTunnels, gateway, tunnel, accessToken, policy = { interaction.policy().withPush(push.grantFor(tunnel.tunnelId)) }), appScope, clientInfo,
-                    network = network.state, cache = sessionList, cacheKey = tunnel.tunnelId,
+                    network = network.state, cache = sessionList, cacheKey = tunnel.tunnelId, episodes = waitingEpisodes.of(tunnel.tunnelId),
                     note = { if (debuggable) Log.i(CONN_TAG, it) },
                 ).also { if (debuggable) logConnection(it) }
             },
@@ -201,7 +205,7 @@ class AppContainer(context: Context) {
             directSessions = DirectSessionFactory { host, token, consent ->
                 HostSession(
                     DirectHostConnector(directOpener, host, token, policy = { consent.policy().withPush(push.grantFor(host.id)) }), appScope, clientInfo,
-                    network = network.state, cache = sessionList, cacheKey = host.id,
+                    network = network.state, cache = sessionList, cacheKey = host.id, episodes = waitingEpisodes.of(host.id),
                     note = { if (debuggable) Log.i(CONN_TAG, it) },
                 ).also { if (debuggable) logConnection(it) }
             },

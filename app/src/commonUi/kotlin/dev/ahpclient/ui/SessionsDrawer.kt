@@ -144,15 +144,17 @@ fun DrawerContent(
     sessionsSeeded: Boolean = false,
     /** "Show host on sessions": every row says which host it is on, not only when several hosts are listed. */
     showHost: Boolean = false,
+    /** Since when each waiting session in [sessions] has waited, by address ([dev.ahpclient.state.WaitingEpisodes.since]). [entries] carry their own. */
+    waitingSince: Map<String, Instant> = emptyMap(),
 ) {
     val effectiveFilter = remember(filter, showArchived) { filter.copy(showArchived = showArchived) }
-    val model = remember(entries, sessions, effectiveFilter, now, query, showHost, host) {
+    val model = remember(entries, sessions, effectiveFilter, now, query, showHost, host, waitingSince) {
         if (entries.isNotEmpty()) {
             SessionListModel.fromEntries(SessionCatalog.sortedEntries(entries), effectiveFilter, now, query, showHost = showHost)
         } else {
             SessionListModel.from(
                 SessionCatalog.sorted(sessions), showArchived, now, query, filter = effectiveFilter,
-                hostName = host?.let(HostLabel::of), showHost = showHost,
+                hostName = host?.let(HostLabel::of), showHost = showHost, waitingSince = waitingSince,
             )
         }
     }
@@ -165,8 +167,8 @@ fun DrawerContent(
     val listModel = if (!waitingOnly) {
         model
     } else {
-        remember(sessions, host, effectiveFilter, now, query, showHost) {
-            val waiting = sessions.filter(NeedsYou::isWaiting).map { HostSessionEntry(host = host, summary = it) }
+        remember(sessions, host, effectiveFilter, now, query, showHost, waitingSince) {
+            val waiting = sessions.filter(NeedsYou::isWaiting).map { HostSessionEntry(host = host, summary = it, waitingSince = waitingSince[it.resource]) }
             val unfaceted = effectiveFilter.copy(hostIds = emptySet(), providers = emptySet(), workspaces = emptySet(), initiators = emptySet())
             SessionListModel.fromEntries(SessionCatalog.sortedEntries(waiting), unfaceted, now, query, showHost = showHost).copy(filter = effectiveFilter)
         }

@@ -22,7 +22,7 @@ import kotlinx.serialization.json.JsonObject
  * `listSessions` snapshot and kept current by the `root/session*` notifications, which are not part of the action
  * stream and are never replayed after a reconnect (the caller refetches the list instead).
  */
-class RootStore {
+class RootStore(private val episodes: WaitingEpisodes = WaitingEpisodes()) {
     private val lock = Any()
     private val byUri = LinkedHashMap<String, SessionSummary>()
 
@@ -81,7 +81,7 @@ class RootStore {
     /** Replaces the whole list with the host's own, for example after a (re)connect, and ends [stale]. */
     fun replaceCatalog(items: List<SessionSummary>) {
         platformSynchronized(lock) {
-            mutate {
+            mutate(live = true) {
                 byUri.clear()
                 items.forEach { byUri[it.resource] = it }
             }
@@ -125,8 +125,10 @@ class RootStore {
         true
     }
 
-    private inline fun mutate(change: () -> Unit) = platformSynchronized(lock) {
+    /** [live] is false while the list is only a saved one: who waited when it was saved starts no clock now. */
+    private inline fun mutate(live: Boolean = _live.value, change: () -> Unit) = platformSynchronized(lock) {
         change()
+        if (live) episodes.onSessions(byUri.values)
         _sessions.value = SessionCatalog.sorted(byUri.values)
     }
 }

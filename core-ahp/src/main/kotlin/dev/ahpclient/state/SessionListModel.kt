@@ -30,6 +30,7 @@ data class SessionRow(
     val state: ActivityState,
     val isRead: Boolean,
     val isArchived: Boolean,
+    /** How long the session has waited on the person when it does and that is known ([WaitingEpisodes]); else when it last changed, or was created. */
     val whenText: String,
     val chatCount: Int,
     val changes: ChangeStats? = null,
@@ -122,8 +123,10 @@ data class SessionListModel(
             /** The one host's label, used only when [showHost] is on. */
             hostName: String? = null,
             showHost: Boolean = false,
+            /** Since when each waiting session has waited, by address ([WaitingEpisodes.since]). */
+            waitingSince: Map<String, Instant> = emptyMap(),
         ): SessionListModel = fromEntries(
-            entries = sessions.map { HostSessionEntry(null, hostName?.takeIf { showHost }, it) },
+            entries = sessions.map { HostSessionEntry(summary = it, hostName = hostName?.takeIf { showHost }, waitingSince = waitingSince[it.resource]) },
             filter = filter.copy(showArchived = showArchived),
             now = now,
             query = query,
@@ -201,6 +204,7 @@ data class SessionListModel(
                     hostId = entry.hostId,
                     hostName = if (showHost) entry.hostName?.takeIf { !underHostHeading } else listedHost(entry),
                     showArchived = filter.showArchived,
+                    waitingSince = entry.waitingSince,
                 )
             }
 
@@ -247,6 +251,7 @@ data class SessionListModel(
             hostId: String? = null,
             hostName: String? = null,
             showArchived: Boolean = false,
+            waitingSince: Instant? = null,
         ) = SessionRow(
             resource = session.resource,
             title = session.title.ifBlank { UNTITLED },
@@ -254,7 +259,13 @@ data class SessionListModel(
             state = session.status.activityState,
             isRead = session.status.isRead,
             isArchived = session.status.isArchived,
-            whenText = RelativeTime.format(ordering.timestampOf(session), now),
+            // Ordered by creation, the row says when the session was created, waiting or not. Otherwise a waiting one says how long it has
+            // waited, or, until that is known, when it last changed.
+            whenText = if (waitingSince != null && ordering == SessionOrdering.UPDATED && session.status.activityState == ActivityState.NEEDS_INPUT) {
+                RelativeTime.format(waitingSince, now)
+            } else {
+                RelativeTime.format(ordering.timestampOf(session), now)
+            },
             chatCount = session.chats?.size ?: 0,
             changes = ChangeStats.of(session.changes),
             branch = session.extras.branchLabel,

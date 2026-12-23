@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### How long a session has waited on you
+- The age on a "Needs you" session, in the sessions list and the inbox, counts from when this app first saw the request that is pending, not from the session's last change. A rename or other activity no longer resets it, and a new request starts over. With several pending, the oldest counts.
+- The protocol puts no time on a request, so one that was already pending when the app first connected counts from then.
+
 ### Export and import hosts
 - **Settings → Hosts you added → "Export hosts" / "Import hosts"**: the hosts added by address, as one JSON file (`hostline-hosts`, version 1) that can be edited by hand and restores them on another install or device. Android saves it through the system file screen or shares it; iOS uses the share sheet (which has Save to Files) and the document picker.
 - **The file holds the hosts' connection tokens, unencrypted**, and the export says so before a file is made. GitHub accounts, their tunnel hosts, permissions and the built-in demo are never in it.

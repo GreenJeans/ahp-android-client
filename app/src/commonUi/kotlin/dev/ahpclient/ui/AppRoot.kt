@@ -221,7 +221,8 @@ private fun Shell(
             val hostStale by ch.session.root.stale.collectAsStateWithLifecycle()
             val hostRoot by ch.session.root.root.collectAsStateWithLifecycle()
             val hostMissingFolders by ch.session.refusals.missingFolders.collectAsStateWithLifecycle()
-            hostSessions.mapTo(multiHostEntries) { s -> HostSessionEntry(host = ch.host, summary = s) }
+            val hostWaitingSince by ch.session.episodes.since.collectAsStateWithLifecycle()
+            hostSessions.mapTo(multiHostEntries) { s -> HostSessionEntry(host = ch.host, summary = s, waitingSince = hostWaitingSince[s.resource]) }
             hostConnections += ch.host to hostConn
             if (hostCanManage && !hostStale) {
                 val hostManager = remember(controller, ch.session) { controller.managerFor(ch.session) }
@@ -256,6 +257,7 @@ private fun Shell(
     val stale = connected?.let { it.session.root.stale.collectAsStateWithLifecycle().value } == true
     // Whether the host's own list has arrived: before it, the needs-you line says nothing rather than a false zero.
     val sessionsSeeded = connected?.let { it.session.root.seeded.collectAsStateWithLifecycle().value } == true
+    val waitingSince = connected?.let { it.session.episodes.since.collectAsStateWithLifecycle().value }.orEmpty()
     // Once this host has refused to add a folder on this connection, "Add folder" is not offered again for it.
     val addFolderRefusal = connected?.let { it.session.refusals.addFolder.collectAsStateWithLifecycle().value }
     // The same for removing a folder, kept apart: each is hidden only after its own refusal.
@@ -391,6 +393,7 @@ private fun Shell(
                 selectedChat = open?.chat?.uri,
                 onOpenSubChat = showSubChatOnHost,
                 sessionsSeeded = sessionsSeeded,
+                waitingSince = waitingSince,
                 showHost = showHostOnSessions,
             )
         },
