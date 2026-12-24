@@ -31,7 +31,7 @@ class SubscribeRefusedException(val uri: String, val code: Int, val atRestore: B
  * Actions that arrive before the snapshot are held and applied once it lands; `serverSeq` is host-wide and strictly
  * increasing, so anything at or below the last applied sequence is a duplicate and is dropped.
  */
-class SessionStore internal constructor(val uri: String) {
+class SessionStore internal constructor(val uri: String, private val episodes: WaitingEpisodes? = null) {
     private val _state = MutableStateFlow<SessionState?>(null)
 
     /** Null until the snapshot arrives. */
@@ -70,6 +70,7 @@ class SessionStore internal constructor(val uri: String) {
         val held = early.sortedBy { it.serverSeq }
         early.clear()
         held.forEach(::applyInOrder)
+        noteRequests()
         return true
     }
 
@@ -80,6 +81,7 @@ class SessionStore internal constructor(val uri: String) {
             return
         }
         applyInOrder(envelope)
+        noteRequests()
     }
 
     /** The old state stays visible, but the next connection subscribes again to get a fresh snapshot. */
@@ -98,6 +100,10 @@ class SessionStore internal constructor(val uri: String) {
     @Synchronized
     internal fun markRefused(refusal: SubscribeRefusedException) {
         _error.value = refusal
+    }
+
+    private fun noteRequests() {
+        _state.value?.let { episodes?.onRequests(uri, it.inputNeeded.orEmpty()) }
     }
 
     private fun applyInOrder(envelope: ActionEnvelope) {

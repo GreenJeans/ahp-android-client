@@ -18,7 +18,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** One session in the inbox. [stamp] changes whenever the host reports the session changed, so what was read about it can be told stale. */
+/**
+ * One session in the inbox. [stamp] changes whenever the host reports the session changed, so what was read about it can be told stale. It is
+ * not an age: how long a session has waited is in [SessionRow.whenText].
+ */
 data class InboxItem(val row: SessionRow, val stamp: String)
 
 /**
@@ -52,7 +55,7 @@ data class Inbox(val waiting: List<InboxItem>, val finished: List<InboxItem>) {
             for (entry in SessionCatalog.sortedEntries(entries)) {
                 val session = entry.session
                 val state = session.status.activityState
-                val row = SessionListModel.row(session, now, hostId = entry.hostId, hostName = entry.hostName)
+                val row = SessionListModel.row(session, now, hostId = entry.hostId, hostName = entry.hostName, waitingSince = entry.waitingSince)
                 when {
                     state == ActivityState.NEEDS_INPUT -> waiting += InboxItem(row, session.modifiedAt)
                     state == ActivityState.IN_PROGRESS -> Unit

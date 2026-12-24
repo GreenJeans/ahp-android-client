@@ -26,6 +26,10 @@ object RelativeTime {
         } catch (_: DateTimeException) {
             return ""
         }
+        return format(then, now, zone, locale)
+    }
+
+    fun format(then: Instant, now: Instant, zone: ZoneId = systemDefaultZone(), locale: Locale = defaultLocale()): String {
         val seconds = durationBetween(then, now).seconds
         // A phone clock a little behind the host's would otherwise show "in the future".
         if (seconds < MINUTE) return "now"

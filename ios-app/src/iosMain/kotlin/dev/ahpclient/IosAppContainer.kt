@@ -55,6 +55,7 @@ import dev.ahpclient.state.DirectHostConnector
 import dev.ahpclient.state.HostSession
 import dev.ahpclient.state.InteractResult
 import dev.ahpclient.state.TunnelHostConnector
+import dev.ahpclient.state.WaitingEpisodesByHost
 import dev.ahpclient.tunnel.DemoSocketOpener
 import dev.ahpclient.tunnel.DevTunnelsClient
 import dev.ahpclient.tunnel.IosSocketOpener
@@ -224,6 +225,10 @@ class IosAppContainer(
     }
 
     private val network by lazy { IosNetworkMonitor() }
+
+    /** Held here, not by a connection: how long a session has waited is kept when its host is left and connected to again. */
+    private val waitingEpisodes = WaitingEpisodesByHost()
+
     val monitorService by lazy { IosMonitorService() }
 
     private val directOpener by lazy { withWireLog(DemoSocketOpener(IosSocketOpener())) }
@@ -247,6 +252,7 @@ class IosAppContainer(
                     network = network.state,
                     cache = sessionList,
                     cacheKey = tunnel.tunnelId,
+                    episodes = waitingEpisodes.of(tunnel.tunnelId),
                     note = { if (debuggable) iosLog(CONN_TAG, it) },
                 ).also { if (debuggable) logConnection(it) }
             },
@@ -267,6 +273,7 @@ class IosAppContainer(
                     network = network.state,
                     cache = sessionList,
                     cacheKey = host.id,
+                    episodes = waitingEpisodes.of(host.id),
                     note = { if (debuggable) iosLog(CONN_TAG, it) },
                 ).also { if (debuggable) logConnection(it) }
             },

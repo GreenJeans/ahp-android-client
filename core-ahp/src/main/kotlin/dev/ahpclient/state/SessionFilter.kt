@@ -64,6 +64,8 @@ data class HostSessionEntry(
     val summary: SessionSummary,
     val hostId: String? = host?.id,
     val hostName: String? = host?.let(HostLabel::of),
+    /** Since when the session has waited on the person ([WaitingEpisodes.since]); null when it does not, or that is not known yet. */
+    val waitingSince: Instant? = null,
 ) {
     constructor(hostId: String?, hostName: String?, session: SessionSummary) : this(
         host = null,
