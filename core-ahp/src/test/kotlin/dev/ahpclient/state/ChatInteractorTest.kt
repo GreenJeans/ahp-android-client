@@ -849,6 +849,72 @@ class ChatInteractorTest {
         assertTrue(rig.sent.isEmpty())
     }
 
+    private fun seenIn(chat: ChatState, id: String = "c1") = SeenCall.of(PendingApproval.waitingCall(chat, id)!!)
+
+    private fun endedCall(status: String, extra: String = "") =
+        """{"kind":"toolCall","toolCall":{"status":"$status","toolCallId":"c1","toolName":"run_in_terminal","displayName":"Run in Terminal",
+            "invocationMessage":"Run it","toolInput":"{}"$extra}}"""
+
+    private val runningCall = endedCall("running", ""","confirmed":"user-action"""")
+
+    @Test
+    fun `a request that is still the one that was read is sent, and sending is told just before it`() = runTest {
+        val state = chat(active = activeTurn(pendingCall()))
+        val rig = rig(state)
+        val sentWhenTold = mutableListOf<Int>()
+
+        val result = rig.interactor.approve("c1", seen = seenIn(state)) { sentWhenTold += rig.sent.size }
+
+        assertEquals(InteractResult.Sent(DispatchOutcome.Accepted), result)
+        assertEquals(listOf(0), sentWhenTold)
+        assertEquals(1, rig.sent.size)
+    }
+
+    @Test
+    fun `a request that changed after it was read is refused either way, before the device check`() = runTest {
+        val read = seenIn(chat(active = activeTurn(pendingCall())))
+        val otherInput = pendingCall().replace(""""toolInput":"{}"""", """"toolInput":"{\"command\":\"rm\"}"""")
+
+        for (now in listOf(otherInput, pendingCall(options = twoOptions))) {
+            val rig = rig(chat(active = activeTurn(now)))
+            var told = false
+
+            assertEquals(InteractResult.Changed, rig.interactor.approve("c1", seen = read) { told = true })
+            assertEquals(InteractResult.Changed, rig.interactor.deny("c1", seen = read) { told = true })
+
+            assertTrue(rig.sent.isEmpty() && rig.prompts.isEmpty() && !told)
+        }
+    }
+
+    @Test
+    fun `a request that changes during the device check is not approved`() = runTest {
+        val state = chat(active = activeTurn(pendingCall()))
+        val rig = rig(state)
+        rig.onGate = { rig.chat = chat(active = activeTurn(pendingCall(options = twoOptions))) }
+
+        assertEquals(InteractResult.Changed, rig.interactor.approve("c1", seen = seenIn(state)))
+        assertTrue(rig.sent.isEmpty())
+    }
+
+    @Test
+    fun `wording only one copy of the request has is not a change, but different wording is`() = runTest {
+        val read = seenIn(chat(active = activeTurn(pendingCall())))
+        val more = seenIn(chat(active = activeTurn(pendingCall(intention = "Run the tests"))))
+        val other = seenIn(chat(active = activeTurn(pendingCall(intention = "Delete the tests"))))
+
+        assertTrue(read.matches(more))
+        assertFalse(more.matches(other))
+    }
+
+    @Test
+    fun `a request decided elsewhere is refused with what became of it`() = runTest {
+        suspend fun approving(call: String) = rig(chat(active = activeTurn(call))).let { rig -> rig.interactor.approve("c1").also { assertTrue(rig.sent.isEmpty()) } }
+
+        assertEquals(InteractResult.AlreadyDecided(true), approving(runningCall))
+        assertEquals(InteractResult.AlreadyDecided(false), approving(endedCall("cancelled", ""","reason":"denied"""")))
+        assertEquals(InteractResult.AlreadyDecided(null), approving(endedCall("cancelled", ""","reason":"skipped"""")))
+    }
+
     @Test
     fun `only an approve option the host offered can approve, and only a deny option can deny`() = runTest {
         val rig = rig(chat(active = activeTurn(pendingCall(options = twoOptions))))

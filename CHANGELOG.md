@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Waiting cards in the inbox
+- **Each waiting card has the same parts in the same order**: the ask in one line, where it comes from, how long it has waited, what it blocks, the request itself, and the choices. AHP does not record what a request blocks, so that line reads **"Blocks: not recorded"**; it is never left out and never guessed. Cards are ordered by longest waiting, and the list says so.
+- **Nothing is decided on text that was cut.** A request that does not fit the card has "Read to decide" in place of the buttons; tapping it shows the request whole, with the buttons under it. Requests with file changes, too many or too long choices, several at once, or more text than can be shown are decided in the session. A request this app cannot handle says "Needs the desk", and why.
+- **Buttons say what they do** ("Approve Run in Terminal"), or use the host's own words, never shortened.
+- **The live request is checked before anything is sent**, and again after the device check. If it was decided, changed or withdrawn elsewhere, nothing is sent and the card says what happened. The card then shows "Sending…" and "The host accepted it", or why not, and leaves the list only when the host's list says so. While a host cannot be reached its buttons are off, with the reason.
+- **Notifications no longer have an Approve button** (Android and iOS). The protocol does not say whether what a tool call does can be undone, so it is treated as something that cannot, and approving is done in the app. Deny stays, in the host's words if it offers its own refusal, and so does answering a single text question, unless the request was too long to show whole. The Android lock-screen version, which hides the request, has no buttons.
+
 ### How long a session has waited on you
 - The age on a "Needs you" session, in the sessions list and the inbox, counts from when this app first saw the request that is pending, not from the session's last change. A rename or other activity no longer resets it, and a new request starts over. With several pending, the oldest counts.
 - The protocol puts no time on a request, so one that was already pending when the app first connected counts from then.

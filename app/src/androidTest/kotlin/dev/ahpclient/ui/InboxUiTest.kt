@@ -13,12 +13,16 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ahpclient.state.ActivityState
-import dev.ahpclient.state.ApprovalTarget
+import dev.ahpclient.state.AskCard
+import dev.ahpclient.state.AskChoice
+import dev.ahpclient.state.AskLine
+import dev.ahpclient.state.AskWay
+import dev.ahpclient.state.SeenCall
 import dev.ahpclient.state.ChangeStats
-import dev.ahpclient.state.DecisionOption
 import dev.ahpclient.state.DispatchOutcome
 import dev.ahpclient.state.Inbox
 import dev.ahpclient.state.InboxItem
@@ -49,11 +53,19 @@ class InboxUiTest {
 
     private fun finished(n: Int, state: ActivityState = ActivityState.IDLE) = InboxItem(row(n, state), "stamp$n")
 
-    private val tool = ApprovalTarget(chat = "ahp-chat:/c1", toolCallId = "call-1")
+    private val seen = SeenCall("run_in_terminal", null, emptyList(), null, null)
+
+    private fun here(call: String = "call-1", chat: String = "ahp-chat:/c1", choices: List<AskChoice> = listOf(AskChoice("Deny it", false, null), AskChoice("Approve it", true, null))) =
+        AskWay.Here(chat, call, choices, seen)
+
+    private fun ask(text: String, way: AskWay = here(), details: List<AskLine> = emptyList()) = RequestRead(text, ask = AskCard(text, null, details, way))
+
+    private val inSession = AskWay.InSession("Questions are answered in the session.", "Open to answer")
     private val done = InteractResult.Sent(DispatchOutcome.Accepted)
 
     private class Decisions {
         val decided = mutableListOf<List<Any?>>()
+        val reread = mutableListOf<String>()
         val opened = mutableListOf<String>()
         val read = mutableListOf<Pair<String, Boolean>>()
         var result: InteractResult = InteractResult.Sent(DispatchOutcome.Accepted)
@@ -75,12 +87,13 @@ class InboxUiTest {
         d: Decisions = Decisions(),
         canDecide: Boolean = true,
         withManage: Boolean = true,
+        offline: Map<String, String> = emptyMap(),
     ) = rule.setContent {
         AhpTheme {
             InboxScreen(
                 inbox = inbox, details = details, onBack = { d.backs++ }, onOpen = { d.opened += it }, canDecide = canDecide,
-                onDecide = { chat, call, approve, option -> d.gate?.await(); d.decided += listOf(chat, call, approve, option); d.result },
-                manage = if (withManage) manage(d) else null,
+                onDecide = { it, onSending -> onSending(); d.gate?.await(); d.decided += listOf(it.chat, it.toolCallId, it.approve, it.optionId); d.result },
+                manage = if (withManage) manage(d) else null, offline = offline, onReread = { d.reread += it.row.resource },
             )
         }
     }
@@ -117,11 +130,14 @@ class InboxUiTest {
     // ---- waiting ----------------------------------------------------------------------------------------------
 
     @Test
-    fun aWaitingSessionShowsItsTitleWhatItWaitsForAndItsProject() {
-        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to RequestRead("Which season do you prefer?")))
+    fun aCardHasItsPartsInOneOrderAndSaysThatNoBlockerIsRecorded() {
+        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to ask("Run the tests", details = listOf(AskLine("command", "npm test")))))
 
-        rule.onNodeWithTag("inbox_header").assertContentDescriptionEquals("Session 1. Which season do you prefer?. repo-1. 1h")
-        rule.onNodeWithTag("inbox_detail", useUnmergedTree = true).assertTextEquals("Which season do you prefer?")
+        rule.onNodeWithTag("inbox_header").assertContentDescriptionEquals("Run the tests. From Session 1 · repo-1. Waiting time: not recorded. Blocks: not recorded")
+        rule.onNodeWithTag("inbox_blocks", useUnmergedTree = true).assertTextEquals("Blocks: not recorded")
+        val tops = listOf("inbox_ask", "inbox_source", "inbox_age", "inbox_blocks", "inbox_detail", "inbox_approve")
+            .map { rule.onNodeWithTag(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top }
+        assertEquals(tops.sorted(), tops)
     }
 
     @Test
@@ -129,7 +145,7 @@ class InboxUiTest {
         val d = Decisions()
         show(Inbox(listOf(waiting(1)), emptyList()), details = emptyMap(), d = d)
 
-        rule.onAllNodesWithTag("inbox_detail", useUnmergedTree = true).assertCountEquals(0)
+        rule.onNodeWithTag("inbox_blocks", useUnmergedTree = true).assertTextEquals("Blocks: not recorded")
         rule.onAllNodesWithTag("inbox_approve").assertCountEquals(0)
         rule.onAllNodesWithTag("inbox_open").assertCountEquals(0)
         rule.onNodeWithTag("inbox_header").performClick()
@@ -138,68 +154,105 @@ class InboxUiTest {
     }
 
     @Test
-    fun aSingleToolCallHasDenyAndApproveThatDecideThatCall() {
-        val d = Decisions()
-        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to RequestRead("Run in Terminal: ls", tool)), d)
+    fun aRequestThatDoesNotFitHasReadToDecideInPlaceOfTheButtonsUntilItIsRead() {
+        val long = "x".repeat(AskCard.MAX_CARD_CHARS + 1)
+        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to ask("Run it", details = listOf(AskLine("command", long)))))
 
-        rule.onNodeWithTag("inbox_deny").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        rule.onAllNodesWithTag("inbox_approve").assertCountEquals(0)
+        rule.onAllNodesWithTag("inbox_deny").assertCountEquals(0)
+        rule.onAllNodesWithTag("inbox_detail").assertCountEquals(0)
+        rule.onNodeWithTag("inbox_read").assertTextEquals("Read to decide").assertHeightIsAtLeast(48.dp).performClick()
+
+        rule.onNodeWithTag("inbox_detail").assertTextContains(long)
+        rule.onNodeWithTag("inbox_approve").assertExists()
+        rule.onAllNodesWithTag("inbox_read").assertCountEquals(0)
+    }
+
+    @Test
+    fun aSingleToolCallHasButtonsThatSayWhatTheyDoAndDecideThatCall() {
+        val d = Decisions().apply { result = InteractResult.NotConfirmed }
+        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to ask("Run it")), d)
+
+        rule.onNodeWithTag("inbox_deny").assertTextEquals("Deny it").assertHeightIsAtLeast(48.dp).performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("inbox_approve").assertHeightIsAtLeast(48.dp).performClick()
+        rule.onNodeWithTag("inbox_approve").assertTextEquals("Approve it").assertHeightIsAtLeast(48.dp).performClick()
         rule.waitForIdle()
 
         assertEquals(listOf(listOf("ahp-chat:/c1", "call-1", false, null), listOf("ahp-chat:/c1", "call-1", true, null)), d.decided)
     }
 
     @Test
-    fun theOutcomeIsSaidInWords() {
+    fun anAcceptedDecisionIsSaidTheButtonsGoAndTheCardStays() {
         val d = Decisions()
-        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to RequestRead("Run it", tool)), d)
+        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to ask("Run it")), d)
 
         rule.onNodeWithTag("inbox_approve").performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("inbox_said").assertTextEquals("Approved.")
 
-        d.result = InteractResult.NotConfirmed
-        rule.onNodeWithTag("inbox_approve").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithTag("inbox_said").assertTextContains("device check was not completed", substring = true)
+        rule.onNodeWithTag("inbox_said").assertTextEquals("Approved. The host accepted it.")
+        rule.onAllNodesWithTag("inbox_approve").assertCountEquals(0)
+        rule.onAllNodesWithTag("inbox_deny").assertCountEquals(0)
+        rule.onNodeWithTag("inbox_waiting").assertExists()
     }
 
     @Test
-    fun aDenialIsSaidAsDenied() {
-        val d = Decisions()
-        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to RequestRead("Run it", tool)), d)
+    fun aFailedDecisionSaysWhyAndCanBeMadeAgain() {
+        val d = Decisions().apply { result = InteractResult.NotConfirmed }
+        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to ask("Run it")), d)
+
+        rule.onNodeWithTag("inbox_approve").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("inbox_said").assertTextContains("device check was not completed", substring = true)
+        rule.onNodeWithTag("inbox_approve").assertIsEnabled()
+        assertTrue(d.reread.isEmpty())
+    }
+
+    @Test
+    fun aRequestDecidedElsewhereSaysSoLosesItsButtonsAndIsReadAgain() {
+        val d = Decisions().apply { result = InteractResult.AlreadyDecided(true) }
+        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to ask("Run it")), d)
 
         rule.onNodeWithTag("inbox_deny").performClick()
         rule.waitForIdle()
 
-        rule.onNodeWithTag("inbox_said").assertTextEquals("Denied.")
+        rule.onNodeWithTag("inbox_said").assertTextEquals("Already approved, not from here. Nothing was sent.")
+        rule.onAllNodesWithTag("inbox_deny").assertCountEquals(0)
+        assertEquals(listOf("ahp-session:/s1"), d.reread)
     }
 
     @Test
-    fun theButtonsAreOffWhileADecisionIsBeingMade() {
-        val d = Decisions().apply { gate = CompletableDeferred() }
-        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to RequestRead("Run it", tool)), d)
+    fun theButtonsAreOffAndSendingIsSaidWhileADecisionIsBeingMade() {
+        val d = Decisions().apply { gate = CompletableDeferred(); result = InteractResult.NotConfirmed }
+        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to ask("Run it")), d)
 
         rule.onNodeWithTag("inbox_approve").performClick()
         rule.waitForIdle()
+        rule.onNodeWithTag("inbox_said").assertTextEquals("Sending…")
         rule.onNodeWithTag("inbox_approve").assertIsNotEnabled()
         rule.onNodeWithTag("inbox_deny").assertIsNotEnabled()
 
         d.gate!!.complete(Unit)
         rule.waitForIdle()
         rule.onNodeWithTag("inbox_approve").assertIsEnabled()
-        assertEquals("the second tap while it was pending did nothing", 1, d.decided.size)
+        assertEquals(1, d.decided.size)
+    }
+
+    @Test
+    fun offlineTheButtonsAreOffAndTheReasonIsShown() {
+        val away = InboxItem(row(1, ActivityState.NEEDS_INPUT).copy(hostId = "h1"), "stamp1")
+        show(Inbox(listOf(away), emptyList()), mapOf("ahp-session:/s1" to ask("Run it")), offline = mapOf("h1" to "No network."))
+
+        rule.onNodeWithTag("inbox_note").assertTextEquals("No network.")
+        rule.onNodeWithTag("inbox_approve").assertIsNotEnabled()
+        rule.onNodeWithTag("inbox_deny").assertIsNotEnabled()
     }
 
     @Test
     fun aCallWithTheHostsOwnOptionsHasThoseAsTheButtonsEachDecidingWithItsOption() {
-        val d = Decisions()
-        val withOptions = ApprovalTarget(
-            "ahp-chat:/c1", "call-1",
-            listOf(DecisionOption("o-no", "Not now", false), DecisionOption("o-once", "Allow once", true), DecisionOption("o-session", "Allow in this session", true)),
-        )
-        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to RequestRead("Run it", withOptions)), d)
+        val d = Decisions().apply { result = InteractResult.NotConfirmed }
+        val way = here(choices = listOf(AskChoice("Not now", false, "o-no"), AskChoice("Allow once", true, "o-once"), AskChoice("Allow in this session", true, "o-session")))
+        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to ask("Run it", way)), d)
 
         rule.onAllNodesWithTag("inbox_option").assertCountEquals(3)
         rule.onAllNodesWithTag("inbox_deny").assertCountEquals(0)
@@ -217,7 +270,7 @@ class InboxUiTest {
     @Test
     fun whenTheAppMayNotActForYouThereAreNoDecisionButtonsAndThereIsOpen() {
         val d = Decisions()
-        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to RequestRead("Run it", tool)), d, canDecide = false)
+        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to ask("Run it")), d, canDecide = false)
 
         rule.onAllNodesWithTag("inbox_approve").assertCountEquals(0)
         rule.onAllNodesWithTag("inbox_deny").assertCountEquals(0)
@@ -230,12 +283,20 @@ class InboxUiTest {
     @Test
     fun aQuestionHasOpenNotApprove() {
         val d = Decisions()
-        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to RequestRead("Which season do you prefer?", null)), d)
+        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to ask("Which season do you prefer?", inSession)), d)
 
         rule.onAllNodesWithTag("inbox_approve").assertCountEquals(0)
-        rule.onNodeWithTag("inbox_open").performClick()
+        rule.onNodeWithTag("inbox_open").assertTextEquals("Open to answer").performClick()
 
         assertEquals(listOf("ahp-session:/s1"), d.opened)
+    }
+
+    @Test
+    fun aRequestThisAppCannotDecideNeedsTheDeskAndSaysWhy() {
+        show(Inbox(listOf(waiting(1)), emptyList()), mapOf("ahp-session:/s1" to ask("Sign in to a tool", AskWay.Desk("This app cannot sign in to a tool."))))
+
+        rule.onNodeWithTag("inbox_note").assertTextEquals("Needs the desk. This app cannot sign in to a tool. It stays waiting until it is answered there.")
+        rule.onAllNodesWithTag("inbox_approve").assertCountEquals(0)
     }
 
     @Test
@@ -248,14 +309,13 @@ class InboxUiTest {
     @Test
     fun eachWaitingSessionDecidesItsOwnCall() {
         val d = Decisions()
-        val other = ApprovalTarget("ahp-chat:/c2", "call-2")
         show(
             Inbox(listOf(waiting(1), waiting(2)), emptyList()),
-            mapOf("ahp-session:/s1" to RequestRead("one", tool), "ahp-session:/s2" to RequestRead("two", other)),
+            mapOf("ahp-session:/s1" to ask("one"), "ahp-session:/s2" to ask("two", here("call-2", "ahp-chat:/c2"))),
             d,
         )
 
-        rule.onAllNodesWithTag("inbox_approve")[1].performClick()
+        rule.onAllNodesWithTag("inbox_approve")[1].performScrollTo().performClick()
         rule.waitForIdle()
 
         assertEquals(listOf(listOf("ahp-chat:/c2", "call-2", true, null)), d.decided)
@@ -355,7 +415,7 @@ class InboxUiTest {
 
     @Test
     fun bothGroupsAreShownTogether() {
-        show(Inbox(listOf(waiting(1)), listOf(finished(2))), mapOf("ahp-session:/s1" to RequestRead("Run it", tool)))
+        show(Inbox(listOf(waiting(1)), listOf(finished(2))), mapOf("ahp-session:/s1" to ask("Run it")))
 
         rule.onNodeWithTag("inbox_waiting_header").assertIsDisplayed()
         rule.onNodeWithTag("inbox_waiting").assertIsDisplayed()

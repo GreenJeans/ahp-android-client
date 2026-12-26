@@ -26,6 +26,7 @@ import dev.ahpclient.state.CHAT_C
 import dev.ahpclient.state.ApprovalGate
 import dev.ahpclient.state.ApprovalRequest
 import dev.ahpclient.state.ApprovalTarget
+import dev.ahpclient.state.AskWay
 import dev.ahpclient.state.QuestionTarget
 import dev.ahpclient.state.ChatInteractor
 import dev.ahpclient.state.DispatchOutcome
@@ -2586,10 +2587,11 @@ class AppControllerTest {
         Triple(action["type"]!!.jsonPrimitive.content, action["toolCallId"]!!.jsonPrimitive.content, action["approved"]!!.jsonPrimitive.boolean)
     }
 
-    private fun decideScript(missing: Set<String> = emptySet(), clientId: () -> String) = {
+    private fun decideScript(missing: Set<String> = emptySet(), inputNeeded: String? = null, clientId: () -> String) = {
         HostScript(
             sessionChats = "[${chatSummaryJson(CHAT_A)}]",
             chatActiveTurn = pendingTool,
+            inputNeeded = inputNeeded,
             missingSessions = missing,
             onDispatch = { echoOf(it, SNAPSHOT_SEQ + 1, clientId = clientId()) },
         )
@@ -2667,6 +2669,25 @@ class AppControllerTest {
             assertEquals(listOf(Triple("chat/toolCallConfirmed", "c1", true)), decisions(), "one dispatch, and it approves that call")
             assertEquals(listOf(CHAT_A), channelsSent("subscribe").filter { it == CHAT_A })
             assertEquals(listOf(CHAT_A), channelsSent("unsubscribe").filter { it == CHAT_A }, "opened for the decision and closed after it")
+        }
+    }
+
+    @Test
+    fun `a card's own request is approved, and one that is not what the chat now holds is refused with nothing sent`() = runTest {
+        var clientId = ""
+        fun asked(input: String) = """[{"kind":"toolConfirmation","id":"r1","chat":"$CHAT_A","turnId":"t9","toolCall":{"status":"pending-confirmation","toolCallId":"c1",
+            "toolName":"run_in_terminal","displayName":"Run in Terminal","invocationMessage":"Run it","toolInput":"$input","confirmationTitle":"Run?","options":[]}}]"""
+        for ((input, expected) in listOf("{}" to InteractResult.Sent(DispatchOutcome.Accepted), "ls" to InteractResult.Changed)) {
+            withRig(script = decideScript(inputNeeded = asked(input)) { clientId }, interaction = allowed, approvalGate = ApprovalGate { true }) {
+                val connected = connectToFirstHost()
+                clientId = "client-${connected.host.id}"
+                connected.session.canInteract.first { it }
+                val here = assertIs<AskWay.Here>(controller.readWaiting(SESSION_C)?.ask?.way)
+
+                assertEquals(expected, controller.decideToolCall(here.chat, here.toolCallId, approve = true, seen = here.seen))
+
+                assertEquals(if (expected == InteractResult.Changed) 0 else 1, dispatches().size)
+            }
         }
     }
 

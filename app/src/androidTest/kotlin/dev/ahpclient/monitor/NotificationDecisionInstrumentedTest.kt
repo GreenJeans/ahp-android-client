@@ -12,10 +12,8 @@ import java.util.concurrent.TimeUnit
 import org.junit.After
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.os.Build
 import android.service.notification.StatusBarNotification
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.ahpclient.state.ApprovalTarget
@@ -30,7 +28,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Approve and Deny on a notification: when they exist, that no button can reach another's call, and that nothing outside the app can press them. */
+/** Deny on a notification: when it exists, that there is never an Approve, that no button can reach another's call, and that nothing outside the app can press it. */
 @RunWith(AndroidJUnit4::class)
 class NotificationDecisionInstrumentedTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -79,18 +77,24 @@ class NotificationDecisionInstrumentedTest {
 
     private fun titles(notification: Notification): List<String> = notification.actions.orEmpty().map { it.title.toString() }
 
-    private fun post(resource: String, approval: ApprovalTarget?, canDecide: Boolean = true): Notification {
+    private fun post(resource: String, approval: ApprovalTarget?, canDecide: Boolean = true, cut: Boolean = false): Notification {
         val unique = tag(resource.removePrefix("ahp-session:/"))
-        NotificationInputNeededSink(context, canDecide = { canDecide }).post(InputNeeded(unique, "Fix the build", "Run command: Run the tests", approval))
+        NotificationInputNeededSink(context, canDecide = { canDecide }).post(InputNeeded(unique, "Fix the build", "Run command: Run the tests", approval, detailCut = cut))
         return shown(unique).notification
     }
 
     @Test
-    fun aPlainToolCallHasDenyAndApproveOnTheNotificationAndOnItsLockScreenVersion() {
+    fun aPlainToolCallHasDenyAndNeverApproveAndSaysWhereToApprove() {
         val notification = post("ahp-session:/a", target)
 
-        assertEquals(listOf("Deny", "Approve"), titles(notification))
-        assertEquals("the lock screen version has the buttons too", listOf("Deny", "Approve"), titles(checkNotNull(notification.publicVersion)))
+        assertEquals(listOf("Deny"), titles(notification))
+        assertTrue(notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString().endsWith("Open the app to approve."))
+        assertEquals("the lock screen version hides the request, so it decides nothing", emptyList<String>(), titles(checkNotNull(notification.publicVersion)))
+    }
+
+    @Test
+    fun noButtonsBesideWordsThatWereCut() {
+        assertEquals(emptyList<String>(), titles(post("ahp-session:/a", target, cut = true)))
     }
 
     @Test
@@ -124,27 +128,20 @@ class NotificationDecisionInstrumentedTest {
         val otherSession = post("ahp-session:/b", target.copy(chat = "ahp-chat://default/y"))
         val sameSessionOtherCall = post("ahp-session:/a2", target.copy(toolCallId = "call-2"))
 
-        for (index in 0..1) {
-            val buttons = listOf(first, otherSession, sameSessionOtherCall).map { it.actions[index].actionIntent }
-            assertEquals("each button is its own", 3, buttons.toSet().size)
-        }
+        val buttons = listOf(first, otherSession, sameSessionOtherCall).map { it.actions.single().actionIntent }
+        assertEquals("each button is its own", 3, buttons.toSet().size)
     }
 
     @Test
-    fun theHostsOwnOptionsAreTheButtonsInItsWordsWithTheRefusalFirst() {
-        val notification = post("ahp-session:/a", withOptions)
-
-        assertEquals(listOf("Skip", "Allow once", "Allow in this session"), titles(notification))
-        assertEquals("the lock screen version has them too", listOf("Skip", "Allow once", "Allow in this session"), titles(checkNotNull(notification.publicVersion)))
+    fun ofTheHostsOwnOptionsOnlyTheRefusalIsAButtonInItsWords() {
+        assertEquals(listOf("Skip"), titles(post("ahp-session:/a", withOptions)))
     }
 
     @Test
-    fun everyOptionButtonIsItsOwnAndNeverAnotherNotificationsButton() {
-        val first = post("ahp-session:/a", withOptions)
-        val otherCall = post("ahp-session:/b", withOptions.copy(toolCallId = "call-2"))
+    fun aRefusalOptionIsItsOwnButtonAndNeverAnotherNotificationsButton() {
+        val buttons = listOf(withOptions, withOptions.copy(toolCallId = "call-2"), target).mapIndexed { index, it -> post("ahp-session:/a$index", it).actions.single().actionIntent }
 
-        val buttons = (first.actions.toList() + otherCall.actions.toList()).map { it.actionIntent }
-        assertEquals("six buttons, six different intents", 6, buttons.toSet().size)
+        assertEquals("three buttons, three different intents", 3, buttons.toSet().size)
     }
 
     @Test
@@ -158,51 +155,16 @@ class NotificationDecisionInstrumentedTest {
         val after = post("ahp-session:/a", target)
 
         assertEquals(before.actions[0].actionIntent, after.actions[0].actionIntent)
-        assertEquals(before.actions[1].actionIntent, after.actions[1].actionIntent)
-        assertNotEquals("Deny and Approve are different buttons", before.actions[0].actionIntent, before.actions[1].actionIntent)
         assertEquals(1, manager.activeNotifications.count { it.tag == tag("a") })
     }
 
     @Test
-    fun nothingOutsideTheAppCanStartTheApproveScreenOrPressDeny() {
-        val approve = context.packageManager.getActivityInfo(ComponentName(context, ApproveActivity::class.java), 0)
+    fun nothingOutsideTheAppCanPressDenyOrAnswer() {
         val receiver = context.packageManager.getReceiverInfo(ComponentName(context, DecisionReceiver::class.java), 0)
 
-        assertFalse("another app must not be able to start the approval screen", approve.exported)
         assertFalse("another app must not be able to send Deny", receiver.exported)
         val answerReceiver = context.packageManager.getReceiverInfo(ComponentName(context, AnswerReceiver::class.java), 0)
         assertFalse("another app must not be able to send an answer", answerReceiver.exported)
-        assertTrue("it stays out of the recent apps list", approve.flags and ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS != 0)
-        assertEquals("one at a time, never stacked", ActivityInfo.LAUNCH_SINGLE_INSTANCE, approve.launchMode)
-    }
-
-    @Test
-    fun theApproveScreenEndsAtOnceWhenItWasNotGivenACall() {
-        val intent = Intent(context, ApproveActivity::class.java)
-
-        ActivityScenario.launch<ApproveActivity>(intent).use { scenario ->
-            waitUntilDestroyed(scenario)
-        }
-    }
-
-    @Test
-    fun theApproveScreenEndsByItselfWhenThereIsNoConnectionToDecideOn() {
-        val intent = Intent(context, ApproveActivity::class.java)
-            .putExtra(EXTRA_CHAT_URI, target.chat)
-            .putExtra(EXTRA_TOOL_CALL_ID, target.toolCallId)
-
-        // Nothing is signed in or connected in a fresh test run, so the decision is refused and the screen goes.
-        ActivityScenario.launch<ApproveActivity>(intent).use { scenario ->
-            waitUntilDestroyed(scenario)
-        }
-    }
-
-    private fun waitUntilDestroyed(scenario: ActivityScenario<ApproveActivity>) {
-        repeat(100) {
-            if (scenario.state == androidx.lifecycle.Lifecycle.State.DESTROYED) return
-            Thread.sleep(100)
-        }
-        error("the approval screen did not end by itself")
     }
 
     private val questionTarget = QuestionTarget("ahp-chat:/c1", "req-1")
@@ -217,7 +179,7 @@ class NotificationDecisionInstrumentedTest {
     fun aSingleTextQuestionHasAnAnswerFieldOnlyWhenTheAppMayActForTheUser() {
         val allowed = postQuestion("q-allowed", canDecide = true)
         assertEquals(listOf("Answer"), titles(allowed))
-        assertEquals(listOf("Answer"), titles(checkNotNull(allowed.publicVersion)))
+        assertEquals(emptyList<String>(), titles(checkNotNull(allowed.publicVersion)))
         val remoteInput = allowed.actions.single().remoteInputs?.singleOrNull()
         assertEquals(KEY_TEXT_REPLY, remoteInput?.resultKey)
 

@@ -70,7 +70,7 @@ $env:AHP_KEY_PASSWORD = "<key-password>"
   • Act for me: send and steer prompts with file/image attachments, answer agent questions, and approve or deny tool calls with pre-approval risk & diff previews (protected by your phone's biometric / screen-lock check)
   • AI quick replies & live completions: on-device Gemini Nano or cloud AI quick-reply suggestions plus live host #, /, and @ completions
   • Look after sessions: start new sessions, rename sessions, manage MCP servers & customizations, control host automations, discard changeset edits, and manage forks/side chats
-  • Background monitoring & notifications: get an on-device alert when your agent session finishes or needs you, even with the app in the background — and send approvals and answers straight from the notification. While a session is being watched, Android shows an ongoing notification, and it clears when the connection closes.
+  • Background monitoring & notifications: get an on-device alert when your agent session finishes or needs you, even with the app in the background — and deny a tool call or answer a question straight from the notification (approving is done in the app). While a session is being watched, Android shows an ongoing notification, and it clears when the connection closes.
   • Quick Settings tile to toggle background monitoring from the notification shade
   • Concurrent multi-host connections across multiple machines
 

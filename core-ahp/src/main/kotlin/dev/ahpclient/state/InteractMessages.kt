@@ -10,6 +10,12 @@ object InteractMessages {
         InteractResult.Blank -> null
         InteractResult.NoActiveTurn -> "Nothing is running to stop."
         InteractResult.NoSuchRequest -> "That is no longer waiting for an answer."
+        is InteractResult.AlreadyDecided -> when (result.approved) {
+            true -> "Already approved, not from here. Nothing was sent."
+            false -> "Already denied, not from here. Nothing was sent."
+            null -> "Already over, not from here. Nothing was sent."
+        }
+        InteractResult.Changed -> "The request changed after you read it. Nothing was sent. Read it again."
         InteractResult.NotConfirmed -> "Not approved: the device check was not completed."
         InteractResult.InvalidModel -> "The host does not offer that model here any more. Pick another and send again."
         InteractResult.InvalidAgent -> "The host does not offer that agent here any more. Pick another and send again."

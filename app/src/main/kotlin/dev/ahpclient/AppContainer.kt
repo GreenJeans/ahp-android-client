@@ -354,15 +354,15 @@ class AppContainer(context: Context) {
     }
 
     /**
-     * Decides one waiting tool call for a notification button, off the main thread, and reports back on it. The decision
+     * Refuses one waiting tool call for a notification button, off the main thread, and reports back on it. The decision
      * itself is [AppController.decideToolCall]: nothing here adds a way around its checks. A process started just for the button has
      * not restored the sign-in, so that is begun first; the decision then waits for a connection.
      */
-    fun decideFromNotification(chatUri: String, toolCallId: String, approve: Boolean, optionId: String?, done: (InteractResult) -> Unit) {
+    fun denyFromNotification(chatUri: String, toolCallId: String, optionId: String?, done: (InteractResult) -> Unit) {
         start()
         appScope.launch {
             val result = try {
-                controller.decideToolCall(chatUri, toolCallId, approve, optionId, background = true)
+                controller.decideToolCall(chatUri, toolCallId, approve = false, optionId, background = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

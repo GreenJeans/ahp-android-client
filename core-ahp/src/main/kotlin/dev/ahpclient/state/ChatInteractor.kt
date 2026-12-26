@@ -12,7 +12,12 @@ import com.microsoft.agenthostprotocol.generated.ResponsePartToolCall
 import com.microsoft.agenthostprotocol.generated.StateAction
 import com.microsoft.agenthostprotocol.generated.ToolCallPendingConfirmationState
 import com.microsoft.agenthostprotocol.generated.ToolCallState
+import com.microsoft.agenthostprotocol.generated.ToolCallCancellationReason
+import com.microsoft.agenthostprotocol.generated.ToolCallStateAuthRequired
+import com.microsoft.agenthostprotocol.generated.ToolCallStateCancelled
+import com.microsoft.agenthostprotocol.generated.ToolCallStateCompleted
 import com.microsoft.agenthostprotocol.generated.ToolCallStatePendingConfirmation
+import com.microsoft.agenthostprotocol.generated.ToolCallStateRunning
 import com.microsoft.agenthostprotocol.generated.ToolCallStatePendingResultConfirmation
 import com.microsoft.agenthostprotocol.generated.TurnState
 import dev.ahpclient.platform.INSTANT_EPOCH
@@ -82,13 +87,32 @@ data class PendingApproval(
         /** Finds the call in the running turn: only the running turn can hold one, and a stale id finds nothing. */
         fun find(chat: ChatState, toolCallId: String): PendingApproval? {
             val turn = chat.activeTurn ?: return null
-            val call = turn.responseParts
+            return waitingCall(chat, toolCallId)?.let { from(turn.id, it) }
+        }
+
+        /** The call itself, while it waits to be decided in the running turn. */
+        internal fun waitingCall(chat: ChatState, toolCallId: String): ToolCallPendingConfirmationState? =
+            chat.activeTurn?.responseParts.orEmpty()
                 .filterIsInstance<ResponsePartToolCall>()
                 .map { it.value.toolCall }
                 .filterIsInstance<ToolCallStatePendingConfirmation>()
                 .map { it.value }
-                .firstOrNull { it.toolCallId == toolCallId } ?: return null
-            return from(turn.id, call)
+                .firstOrNull { it.toolCallId == toolCallId }
+
+        /** What became of a call that was decided already, in the running turn or the last one, or null when the chat does not say. */
+        internal fun decided(chat: ChatState, toolCallId: String): InteractResult.AlreadyDecided? {
+            val parts = chat.activeTurn?.responseParts.orEmpty() + chat.turns.lastOrNull()?.responseParts.orEmpty()
+            return parts.filterIsInstance<ResponsePartToolCall>().firstNotNullOfOrNull { part ->
+                val (id, approved) = when (val call = part.value.toolCall) {
+                    is ToolCallStateRunning -> call.value.toolCallId to true
+                    is ToolCallStateAuthRequired -> call.value.toolCallId to true
+                    is ToolCallStatePendingResultConfirmation -> call.value.toolCallId to true
+                    is ToolCallStateCompleted -> call.value.toolCallId to true
+                    is ToolCallStateCancelled -> call.value.toolCallId to (if (call.value.reason == ToolCallCancellationReason.DENIED) false else null)
+                    else -> return@firstNotNullOfOrNull null
+                }
+                InteractResult.AlreadyDecided(approved).takeIf { id == toolCallId }
+            }
         }
 
         /** Finds a call whose output is waiting to be approved, in the running turn. */
@@ -140,6 +164,12 @@ sealed interface InteractResult {
 
     /** The tool call or option is not (or no longer) waiting for a decision. */
     data object NoSuchRequest : InteractResult
+
+    /** The tool call was decided before this could be sent, by someone or something else. [approved] is null when it ended without a yes or no. */
+    data class AlreadyDecided(val approved: Boolean?) : InteractResult
+
+    /** The tool call is still waiting, but it is no longer the request the person read, so nothing was sent. */
+    data object Changed : InteractResult
 
     /** The person did not pass the device check, so the approval was not sent. */
     data object NotConfirmed : InteractResult
@@ -460,23 +490,39 @@ class ChatInteractor(
         return deliver(ChatActions.confirmToolResult(pending.turnId, toolCallId, approved = false))
     }
 
-    /** Allows a waiting tool call, after the device check. [optionId] is one of the host's own options, if it offered any. */
-    suspend fun approve(toolCallId: String, optionId: String? = null): InteractResult {
+    /**
+     * Allows a waiting tool call, after the device check. [optionId] is one of the host's own options, if it offered any. With [seen], the
+     * request as the person read it, a call that is not that one any more is refused, before the check and again after it. [onSending] is
+     * called once nothing more stands in the way, just before it is sent.
+     */
+    suspend fun approve(toolCallId: String, optionId: String? = null, seen: SeenCall? = null, onSending: () -> Unit = {}): InteractResult {
+        moved(toolCallId, seen)?.let { return it }
         val pending = lookup(toolCallId, optionId, approves = true) ?: return refusal()
         val picked = optionId?.let { id -> pending.choices.firstOrNull { it.optionId == id }?.label }
         if (!confirmed(ApprovalRequest(pending.toolName, pending.summary, choice = picked))) return InteractResult.NotConfirmed
         // The person took their time: look again, so a call that finished or was answered elsewhere is not approved blind.
+        moved(toolCallId, seen)?.let { return it }
         val current = lookup(toolCallId, optionId, approves = true) ?: return refusal()
+        onSending()
         return deliver(ChatActions.approveTool(current.turnId, toolCallId, optionId))
     }
 
-    /** Refuses a waiting tool call. No device check: saying no is always safe. */
-    suspend fun deny(toolCallId: String, optionId: String? = null): InteractResult {
+    /** Refuses a waiting tool call. No device check: saying no is always safe. [seen] and [onSending] are as for [approve]. */
+    suspend fun deny(toolCallId: String, optionId: String? = null, seen: SeenCall? = null, onSending: () -> Unit = {}): InteractResult {
+        moved(toolCallId, seen)?.let { return it }
         val pending = lookup(toolCallId, optionId, approves = false) ?: return refusal()
+        onSending()
         return deliver(ChatActions.denyTool(pending.turnId, toolCallId, optionId))
     }
 
     private fun usable(): ChatState? = chat()?.takeIf { available(it, canInteract()) }
+
+    /** Why the call with [toolCallId] is not there to be decided as the person read it; null when it is, or when the chat knows nothing of it. */
+    private fun moved(toolCallId: String, seen: SeenCall?): InteractResult? {
+        val state = usable() ?: return null
+        val waiting = PendingApproval.waitingCall(state, toolCallId) ?: return PendingApproval.decided(state, toolCallId)
+        return if (seen != null && !seen.matches(SeenCall.of(waiting))) InteractResult.Changed else null
+    }
 
     private fun lookup(toolCallId: String, optionId: String?, approves: Boolean): PendingApproval? {
         val pending = usable()?.let { PendingApproval.find(it, toolCallId) } ?: return null
