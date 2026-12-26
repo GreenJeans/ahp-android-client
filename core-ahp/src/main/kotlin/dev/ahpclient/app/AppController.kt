@@ -53,6 +53,7 @@ import dev.ahpclient.state.ApprovalGate
 import dev.ahpclient.state.ChatConfig
 import dev.ahpclient.state.RequestRead
 import dev.ahpclient.state.ApprovalTarget
+import dev.ahpclient.state.SeenCall
 import dev.ahpclient.state.QuestionTarget
 import dev.ahpclient.state.ChannelStore
 import dev.ahpclient.state.AnnotationActions
@@ -1568,8 +1569,18 @@ class AppController(
      * cannot the result is [InteractResult.NotConnected] with nothing sent. Reaching the host and reading the chat together take at
      * most [PREPARE_MS], so the answer is not left waiting behind a connection that came up late. The in-app inbox leaves it unset:
      * it neither connects nor waits for a connection to come back, and a connection that is down is [InteractResult.NotSent].
+     *
+     * [seen] is the request as the person read it, and [onSending] is told when it goes out: see [ChatInteractor.approve].
      */
-    suspend fun decideToolCall(chatUri: String, toolCallId: String, approve: Boolean, optionId: String? = null, background: Boolean = false): InteractResult {
+    suspend fun decideToolCall(
+        chatUri: String,
+        toolCallId: String,
+        approve: Boolean,
+        optionId: String? = null,
+        background: Boolean = false,
+        seen: SeenCall? = null,
+        onSending: () -> Unit = {},
+    ): InteractResult {
         if (chatUri.isBlank() || chatUri.length > ApprovalTarget.MAX_CHAT_URI) return InteractResult.NotAllowed
         if (optionId != null && (optionId.isBlank() || optionId.length > ApprovalTarget.MAX_OPTION_ID)) return InteractResult.NotAllowed
         // Set once the chat is open, so that exactly what was opened is closed again.
@@ -1591,7 +1602,7 @@ class AppController(
             if (store == null) return InteractResult.NotSent(IOException("The chat did not load in time"))
             if (store.error.value != null) return InteractResult.NotSent(IOException("The chat could not be loaded"))
             val interactor = interactorFor(session, chatUri, store)
-            return if (approve) interactor.approve(toolCallId, optionId) else interactor.deny(toolCallId, optionId)
+            return if (approve) interactor.approve(toolCallId, optionId, seen, onSending) else interactor.deny(toolCallId, optionId, seen, onSending)
         } finally {
             opened?.closeChat(chatUri, background = true)
         }

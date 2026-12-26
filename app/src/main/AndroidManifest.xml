@@ -57,14 +57,7 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Live connection to the user's own coding-agent host, to alert when a session needs them" />
         </service>
-        <!-- Reached only by this app's own notification (immutable intents), never by another app. -->
-        <activity
-            android:name=".monitor.ApproveActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleInstance"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- Reached only by this app's own notification, never by another app. -->
         <receiver
             android:name=".monitor.DecisionReceiver"
             android:exported="false" />

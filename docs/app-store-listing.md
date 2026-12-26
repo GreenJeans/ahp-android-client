@@ -88,7 +88,7 @@ HOSTLINE PRO (ONE-TIME PURCHASE)
 • Act for me: send and steer prompts with file and image attachments, answer agent questions, and approve or deny tool calls with risk and diff previews — protected by Face ID or Touch ID
 • Quick replies and completions: AI-suggested replies from the provider you choose (Google Gemini, Anthropic, or any OpenAI-compatible server, including local models on your own network), plus live host #, / and @ completions
 • Look after sessions: start, rename and fork sessions, manage MCP servers and customizations, control host automations, and discard changeset edits
-• Notifications: get alerted when an agent needs input or finishes, with inline reply and Approve / Deny actions
+• Notifications: get alerted when an agent needs input or finishes, with inline reply and a Deny action
 • Connect to several hosts at once
 
 ABOUT

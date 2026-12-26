@@ -22,7 +22,14 @@ import kotlinx.coroutines.withTimeoutOrNull
  * One session in the inbox. [stamp] changes whenever the host reports the session changed, so what was read about it can be told stale. It is
  * not an age: how long a session has waited is in [SessionRow.whenText].
  */
-data class InboxItem(val row: SessionRow, val stamp: String)
+data class InboxItem(
+    val row: SessionRow,
+    val stamp: String,
+    /** Since when it has waited on the person, as this app saw it ([WaitingEpisodes]); null when that is not known. */
+    val waitingSince: Instant? = null,
+    /** What stays stuck until it is answered. The protocol has no such field, so nothing sets this today and the card says "not recorded". */
+    val blocks: String? = null,
+)
 
 /**
  * Where the person is needed: the sessions waiting on them (a question, an approval), and the ones that stopped on their own and have not
@@ -33,12 +40,21 @@ data class Inbox(val waiting: List<InboxItem>, val finished: List<InboxItem>) {
     val total: Int get() = waiting.size + finished.size
     val isEmpty: Boolean get() = total == 0
 
+    /** Why the first waiting card is first, or null when there is nothing to order or nothing to order it by. */
+    val orderText: String?
+        get() = when {
+            waiting.size < 2 -> null
+            waiting.any { it.blocks != null } -> "Known to block something first, then longest waiting"
+            waiting.any { it.waitingSince != null } -> "Longest waiting first"
+            else -> null
+        }
+
     companion object {
         /** A session that finished longer ago than this is no longer news: the inbox is for now, not for every session never opened. */
         const val RECENT_DAYS = 3L
 
         /**
-         * Waiting sessions come first, as the side menu lists them, and include an archived one: hiding a question the agent waits on would be
+         * Waiting sessions come first, in the order of [WAITING_ORDER], and include an archived one: hiding a question the agent waits on would be
          * worse than a cluttered list. A finished session must be idle or in error, not archived, not read, and have changed within
          * [RECENT_DAYS]; a failed one comes first, then the most recent.
          */
@@ -57,15 +73,18 @@ data class Inbox(val waiting: List<InboxItem>, val finished: List<InboxItem>) {
                 val state = session.status.activityState
                 val row = SessionListModel.row(session, now, hostId = entry.hostId, hostName = entry.hostName, waitingSince = entry.waitingSince)
                 when {
-                    state == ActivityState.NEEDS_INPUT -> waiting += InboxItem(row, session.modifiedAt)
+                    state == ActivityState.NEEDS_INPUT -> waiting += InboxItem(row, session.modifiedAt, entry.waitingSince)
                     state == ActivityState.IN_PROGRESS -> Unit
                     session.status.isArchived || session.status.isRead -> Unit
                     !recent(session.modifiedAt, now) -> Unit
                     else -> finished += InboxItem(row, session.modifiedAt)
                 }
             }
-            return Inbox(waiting, finished.sortedBy { if (it.row.state == ActivityState.ERROR) 0 else 1 })
+            return Inbox(waiting.sortedWith(WAITING_ORDER), finished.sortedBy { if (it.row.state == ActivityState.ERROR) 0 else 1 })
         }
+
+        /** Those known to block something, then the longest waiting. Ones whose start is not known come after, as the side menu lists them. */
+        private val WAITING_ORDER: Comparator<InboxItem> = compareBy<InboxItem>({ it.blocks == null }, { it.waitingSince == null }, { it.waitingSince })
 
         private fun recent(modifiedAt: String, now: Instant): Boolean = try {
             durationBetween(parseInstant(modifiedAt), now) <= durationOfDays(RECENT_DAYS)
@@ -101,18 +120,22 @@ class InboxReader(
         kept.keys.filter { it !in current }.forEach { kept.remove(it) }
         publish()
         for (item in wanted) {
-            val resource = item.row.resource
-            if (kept[resource]?.stamp == item.stamp) continue
-            val result = try {
-                withTimeoutOrNull(timeoutMs) { read(resource) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-            kept[resource] = Entry(item.stamp, result)
-            publish()
+            if (kept[item.row.resource]?.stamp != item.stamp) reread(item)
         }
+    }
+
+    /** Reads [item] whether or not it has changed since: for a card whose request turned out not to be what it shows. */
+    suspend fun reread(item: InboxItem) {
+        val resource = item.row.resource
+        val result = try {
+            withTimeoutOrNull(timeoutMs) { read(resource) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        kept[resource] = Entry(item.stamp, result)
+        publish()
     }
 
     private fun publish() {

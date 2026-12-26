@@ -10,6 +10,7 @@ import com.microsoft.agenthostprotocol.generated.SessionState
 import com.microsoft.agenthostprotocol.generated.SessionSummary
 import com.microsoft.agenthostprotocol.generated.ToolCallConfirmationStatePendingConfirmation
 import dev.ahpclient.platform.ConcurrentHashMap
+import dev.ahpclient.platform.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -21,14 +22,15 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * One of the host's own options on the waiting tool call, as a notification button. [label] is the host's text, so it is
  * untrusted: plain, one line and short. [approves] says which way it goes; it is checked again against the live chat when
- * the button is pressed, and an option that now means the opposite, or is gone, is never sent.
+ * the button is pressed, and an option that now means the opposite, or is gone, is never sent. [labelCut] is set when [label] is not all
+ * of the host's text; such an option is not offered as a button (see [NotificationDecisions]).
  */
-data class DecisionOption(val id: String, val label: String, val approves: Boolean)
+data class DecisionOption(val id: String, val label: String, val approves: Boolean, val labelCut: Boolean = false)
 
 /**
- * The one tool call a notification's buttons act on: which chat it is in, and which call. With no [options] the buttons are
- * a plain Approve and Deny. When the host offered options of its own, they are the buttons, in the host's words, with the
- * refusal first. It is only ever made by [from], and acting on it still goes through everything an approval on screen goes through.
+ * The one tool call that can be decided from outside its chat: which chat it is in, and which call. With no [options] the choices are
+ * a plain Approve and Deny. When the host offered options of its own, they are the choices, in the host's words, with the
+ * refusal first. Which of them a notification offers is up to [NotificationDecisions], and what the inbox offers to [AskCard]. It is only ever made by [from], and acting on it still goes through everything an approval on screen goes through.
  */
 data class ApprovalTarget(val chat: String, val toolCallId: String, val options: List<DecisionOption> = emptyList()) {
     companion object {
@@ -62,7 +64,7 @@ data class ApprovalTarget(val chat: String, val toolCallId: String, val options:
                 .distinctBy { it.id }
                 .map { option ->
                     val approves = option.kind == ConfirmationOptionKind.APPROVE
-                    DecisionOption(option.id, label(option.label, approves), approves)
+                    DecisionOption(option.id, label(option.label, approves), approves, labelCut = oneLine(option.label).length > MAX_LABEL)
                 }
             val refusal = usable.firstOrNull { !it.approves }
             val approvals = usable.filter { it.approves }.take(MAX_BUTTONS - if (refusal != null) 1 else 0)
@@ -70,8 +72,10 @@ data class ApprovalTarget(val chat: String, val toolCallId: String, val options:
             return if (buttons.isEmpty()) null else ApprovalTarget(chat, call.value.toolCallId, buttons)
         }
 
+        private fun oneLine(raw: String): String = raw.replace(Regex("\\s+"), " ").trim()
+
         private fun label(raw: String, approves: Boolean): String {
-            val oneLine = raw.replace(Regex("\\s+"), " ").trim().ifEmpty { if (approves) "Approve" else "Deny" }
+            val oneLine = oneLine(raw).ifEmpty { if (approves) "Approve" else "Deny" }
             return if (oneLine.length <= MAX_LABEL) oneLine else oneLine.take(MAX_LABEL - 1).trimEnd() + "…"
         }
     }
@@ -118,6 +122,8 @@ data class InputNeeded(
     val detail: String? = null,
     val approval: ApprovalTarget? = null,
     val question: QuestionTarget? = null,
+    /** Whether [detail] is not all of what was read: nothing is decided beside words that were cut. */
+    val detailCut: Boolean = false,
 )
 
 /** What a notification says a session is waiting for: the one thing, or, with several, how many and what the first is. */
@@ -132,8 +138,17 @@ object WaitingText {
     }
 }
 
-/** What reading a waiting session gave: its words, and the tool call to offer buttons for, if there is exactly one. */
-data class RequestRead(val text: String?, val approval: ApprovalTarget? = null, val question: QuestionTarget? = null)
+/**
+ * What reading a waiting session gave: its words, and the tool call to offer buttons for, if there is exactly one. [ask] is the same request
+ * for its card in the inbox, and [readAt] when it was read.
+ */
+data class RequestRead(
+    val text: String?,
+    val approval: ApprovalTarget? = null,
+    val question: QuestionTarget? = null,
+    val ask: AskCard? = null,
+    val readAt: Instant? = null,
+)
 
 /**
  * Finds the sessions that have begun waiting on the user between one list and the next. The first list only records
@@ -189,14 +204,21 @@ class InputNeededNotifier(
                     val read = read(started.resource)
                     pending.remove(started.resource)
                     notified += started.resource
-                    notify(started.copy(detail = read?.text, approval = read?.approval, question = read?.question))
+                    notify(
+                        started.copy(
+                            detail = read?.text?.let(::tidy),
+                            approval = read?.approval,
+                            question = read?.question,
+                            detailCut = read?.text?.let(::isCut) == true,
+                        ),
+                    )
                 }
             }
         }
     }
 
     private suspend fun read(resource: String): RequestRead? = try {
-        withTimeoutOrNull(readTimeoutMs) { readDetail(resource) }?.let { RequestRead(it.text?.let(::tidy), it.approval, it.question) }
+        withTimeoutOrNull(readTimeoutMs) { readDetail(resource) }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -208,9 +230,14 @@ class InputNeededNotifier(
         const val DEFAULT_READ_TIMEOUT_MS = 4_000L
         const val MAX_DETAIL_CHARS = 240
 
+        private fun oneLine(text: String): String = text.replace(Regex("\\s+"), " ").trim()
+
+        /** Whether [tidy] leaves some of [text] out. */
+        fun isCut(text: String): Boolean = oneLine(text).length > MAX_DETAIL_CHARS
+
         /** One line of plain text, short enough for a notification. Null when nothing readable is left. */
         fun tidy(text: String): String? {
-            val oneLine = text.replace(Regex("\\s+"), " ").trim()
+            val oneLine = oneLine(text)
             if (oneLine.isEmpty()) return null
             return if (oneLine.length <= MAX_DETAIL_CHARS) oneLine else oneLine.take(MAX_DETAIL_CHARS - 1).trimEnd() + "…"
         }

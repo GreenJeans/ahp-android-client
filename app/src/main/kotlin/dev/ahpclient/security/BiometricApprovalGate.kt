@@ -18,8 +18,7 @@ import kotlinx.coroutines.withContext
  * The device check in front of every tool approval: the phone's own fingerprint, face or screen-lock prompt, naming the
  * tool about to be allowed. True only when the person has just passed it. Everything else is false: cancelled, no screen
  * lock set, no strong biometric, the app not on screen, or any error. A prompt cannot be shown without an activity, so
- * an approval that arrives while the app is in the background is refused rather than waiting to be tapped later. (An
- * approval started from a notification gets its activity from `ApproveActivity`, which attaches itself for the prompt.)
+ * an approval that arrives while the app is in the background is refused rather than waiting to be tapped later.
  *
  * Strong biometrics or the screen lock, from Android 11 only. Before that the library cannot offer the combination, and
  * the write tier is not available at all (see `InteractionConsent.supported`), so this gate refuses there instead of

@@ -46,6 +46,19 @@ class InputNeededDetailTest {
     }
 
     @Test
+    fun `an alert whose words were cut says that they were`() = runTest {
+        val list = MutableStateFlow(listOf(quiet(1), quiet(2)))
+        start(list, backgroundScope) { if (it.endsWith("q1")) "x".repeat(InputNeededNotifier.MAX_DETAIL_CHARS + 1) else "short" }
+        runCurrent()
+
+        list.value = listOf(asking(1), asking(2))
+        runCurrent()
+        advanceTimeBy(3_100)
+
+        assertEquals(mapOf("ahp-session:/q1" to true, "ahp-session:/q2" to false), notified.associate { it.resource to it.detailCut })
+    }
+
+    @Test
     fun `the alert carries the tool call its buttons act on, and the words are still tidied`() = runTest {
         val target = ApprovalTarget("ahp-chat:/c1", "call-1")
         val list = MutableStateFlow(listOf(quiet(1)))
