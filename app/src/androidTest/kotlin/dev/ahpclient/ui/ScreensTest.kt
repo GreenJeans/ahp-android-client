@@ -21,6 +21,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ahpclient.ai.NanoStatus
 import dev.ahpclient.app.AppState
 import dev.ahpclient.app.SignInStep
+import dev.ahpclient.app.WhatIsAHost
 import dev.ahpclient.state.ConnState
 import dev.ahpclient.state.GoogleAiConfig
 import dev.ahpclient.state.QuickReplyMode
@@ -93,6 +94,21 @@ class ScreensTest {
 
         assertEquals(1, taps)
         rule.onNodeWithText("Use the GitHub account", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun theSignInScreenSaysWhatAHostIs() {
+        showSignIn(signedOut(SignInStep.Idle))
+
+        rule.onNodeWithTag("new_to_this").performScrollTo().assertIsDisplayed()
+        listOf(WhatIsAHost.TITLE, WhatIsAHost.WHAT, WhatIsAHost.HOW).forEach { rule.onNodeWithText(it).assertExists() }
+    }
+
+    @Test
+    fun whileACodeWaitsTheScreenSaysOnlyWhatToDoWithIt() {
+        showSignIn(signedOut(SignInStep.AwaitingApproval("ABCD-1234", "https://github.com/login/device", expires)))
+
+        rule.onNodeWithTag("new_to_this").assertDoesNotExist()
     }
 
     @Test

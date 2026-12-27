@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### What a host is
+- The sign-in screen and the empty host list have a short "New to this?" note: what a host is, that Hostline is the phone client for it, and how to get one. Nothing else on either screen changed.
+
 ### Waiting cards in the inbox
 - **Each waiting card has the same parts in the same order**: the ask in one line, where it comes from, how long it has waited, what it blocks, the request itself, and the choices. AHP does not record what a request blocks, so that line reads **"Blocks: not recorded"**; it is never left out and never guessed. Cards are ordered by longest waiting, and the list says so.
 - **Nothing is decided on text that was cut.** A request that does not fit the card has "Read to decide" in place of the buttons; tapping it shows the request whole, with the buttons under it. Requests with file changes, too many or too long choices, several at once, or more text than can be shown are decided in the session. A request this app cannot handle says "Needs the desk", and why.
