@@ -18,6 +18,7 @@ import dev.ahpclient.app.OnScreen
 import dev.ahpclient.app.ProEntitlement
 import dev.ahpclient.app.StoreBillingGateway
 import dev.ahpclient.app.WatchdogDecision
+import dev.ahpclient.app.isOnForLast
 import dev.ahpclient.auth.GitHubDeviceAuth
 import dev.ahpclient.billing.PlayBillingDriver
 import dev.ahpclient.data.PrefsDirectHostStore
@@ -39,6 +40,7 @@ import dev.ahpclient.direct.DirectHost
 import dev.ahpclient.push.AndroidPushKeyring
 import dev.ahpclient.push.FcmPushTokens
 import dev.ahpclient.push.OkHttpPushRelay
+import dev.ahpclient.push.PrefsPushArrivalStore
 import dev.ahpclient.push.PrefsPushInstallStore
 import dev.ahpclient.push.PushCoordinator
 import dev.ahpclient.push.PushRegistrar
@@ -77,6 +79,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -181,7 +184,7 @@ class AppContainer(context: Context) {
             auth = auth,
             vault = AndroidTokenVault.create(appContext, ioScope),
             devTunnels = devTunnels,
-            lastHost = PrefsLastHostStore(prefs),
+            lastHost = lastHost,
             sessions = HostSessionFactory { tunnel, accessToken ->
                 HostSession(
                     // The tier, plus the Notifications consent of this host when it is on (and Pro is unlocked): see PushCoordinator.
@@ -195,10 +198,10 @@ class AppContainer(context: Context) {
             approvalGate = approvalGate,
             // Debug builds only: says that a sign-in was renewed or refused, never anything of the token.
             note = { if (debuggable) Log.i(AUTH_TAG, it) },
-            // A restarted process connects to the last host by itself only while the user has monitoring turned on and Pro is unlocked.
-            autoConnect = { pro.unlocked.value && monitorSettings.enabled.first() },
+            // A restarted process connects to the last host by itself only while the user has monitoring turned on for it and Pro is unlocked.
+            autoConnect = { pro.unlocked.value && monitorSettings.isOnForLast(lastHost) },
             // Leaving on purpose ends monitoring, so the periodic check has nothing left to remind the person of.
-            afterSignOut = { monitorSettings.setEnabled(false) },
+            afterSignOut = { monitorSettings.clear() },
             sessionCache = sessionList,
             directStore = PrefsDirectHostStore(prefs),
             directVault = directVault,
@@ -241,6 +244,9 @@ class AppContainer(context: Context) {
     /** Each host's Web Push keys, sealed at rest, read by the push service to open a message. */
     val pushKeyring: AndroidPushKeyring by lazy { AndroidPushKeyring(appContext) }
 
+    /** When a push last arrived from each host, written by the push service and read on the host's card. */
+    val pushArrivals: PrefsPushArrivalStore by lazy { PrefsPushArrivalStore(prefs) }
+
     /** The phone's FCM token; none on a phone without Google Play services. */
     val pushTokens: FcmPushTokens by lazy { FcmPushTokens(appContext) }
 
@@ -259,6 +265,15 @@ class AppContainer(context: Context) {
             // The last host's Notifications off, or Pro lapsing with any on: the FCM token goes, so a registration a host kept while offline
             // reaches nothing. Pro returning gets a fresh token and registers it again.
             onLastOff = { pushTokens.deleteToken() },
+            arrivalStore = pushArrivals,
+            // A direct host's id is never used again, so its choices go with it. A tunnel host comes back under its own id at the next
+            // sign-in, and must find what was chosen for it.
+            onForgotten = { hostId ->
+                if (hostId.startsWith(DirectHost.ID_PREFIX)) {
+                    monitorSettings.forget(hostId)
+                    finishedWatch.forget(hostId)
+                }
+            },
         )
     }
 
@@ -306,6 +321,10 @@ class AppContainer(context: Context) {
 
     private val monitorSettings by lazy { PrefsMonitorSettings(prefs) }
 
+    private val finishedWatch by lazy { PrefsFinishedWatch(prefs) }
+
+    internal val lastHost by lazy { PrefsLastHostStore(prefs) }
+
     /** The one "monitoring stopped" or "could not start" notification, shared by the coordinator and the periodic check. */
     private val monitorProblems by lazy { NotificationMonitorProblemSink(appContext) }
 
@@ -335,9 +354,10 @@ class AppContainer(context: Context) {
             sink = NotificationInputNeededSink(appContext, canDecide = { controller.interactionAllowed.value }),
             scope = appScope,
             // The session on screen is never alerted about, but only while the app is in front: pressing Home with it open is not looking.
-            finished = FinishedAlerts(PrefsFinishedWatch(prefs), NotificationFinishedSink(appContext), viewing = { OnScreen.session(inForeground, controller.state.value) }),
+            finished = FinishedAlerts(finishedWatch, NotificationFinishedSink(appContext), viewing = { OnScreen.session(inForeground, controller.state.value) }),
             problems = monitorProblems,
             entitled = pro.unlocked,
+            lastHost = lastHost,
         )
     }
 
@@ -345,8 +365,8 @@ class AppContainer(context: Context) {
     @Volatile
     var inForeground = false
 
-    fun setWatchAll(on: Boolean) {
-        appScope.launch { monitor.setWatchAll(on) }
+    fun setWatchAll(hostId: String, on: Boolean) {
+        appScope.launch { monitor.setWatchAll(hostId, on) }
     }
 
     fun setWatched(resource: String, on: Boolean) {
@@ -398,13 +418,18 @@ class AppContainer(context: Context) {
     fun clearMonitorWarning() = monitorProblems.clear()
 
     /**
-     * For the periodic check: monitoring is on, yet this process has no live session and the app is not in front. In a process nothing
+     * For the periodic check: monitoring is on for the host last used, yet this process has no live session and the app is not in front. In a process nothing
      * has started yet that is the case.
      */
-    suspend fun monitoringStopped(): Boolean = WatchdogDecision.shouldWarn(pro.unlocked.value && monitorSettings.enabled.first(), controller.state.value, appInFront = inForeground)
+    suspend fun monitoringStopped(): Boolean = WatchdogDecision.shouldWarn(pro.unlocked.value && monitorSettings.isOnForLast(lastHost), controller.state.value, appInFront = inForeground)
 
-    fun setMonitoring(on: Boolean) {
-        appScope.launch { monitor.setEnabled(on) }
+    fun setMonitoring(hostId: String, on: Boolean) {
+        appScope.launch { monitor.setEnabled(hostId, on) }
+    }
+
+    /** Ends the monitoring that is running, from its notification or when Android's time for it is up. */
+    fun stopMonitoring() {
+        appScope.launch { monitor.stop() }
     }
 
     /**
@@ -444,10 +469,10 @@ class AppContainer(context: Context) {
                     controller.reconcileProEntitlement()
                 }
             }
-            // Scheduled while monitoring is on, found on at start or turned on later, and taken away when it is turned off, together with
+            // Scheduled while monitoring is on for any host, found on at start or turned on later, and taken away when it is turned off, together with
             // any warning it or the coordinator left showing: with monitoring off there is nothing to resume.
             appScope.launch {
-                monitor.enabled.distinctUntilChanged().collect { on ->
+                monitor.choices.map { it.any }.distinctUntilChanged().collect { on ->
                     if (on) {
                         MonitorWatchdog.schedule(appContext)
                     } else {

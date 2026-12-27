@@ -16,6 +16,7 @@ import dev.ahpclient.app.MonitorCoordinator
 import dev.ahpclient.app.OnScreen
 import dev.ahpclient.app.ProEntitlement
 import dev.ahpclient.app.StoreBillingGateway
+import dev.ahpclient.app.isOnForLast
 import dev.ahpclient.auth.GitHubDeviceAuth
 import dev.ahpclient.billing.IosBillingDriver
 import dev.ahpclient.data.KeyValueStore
@@ -213,6 +214,10 @@ class IosAppContainer(
     }
 
     private val monitorSettings by lazy { PrefsMonitorSettings(prefs) }
+
+    private val finishedWatch by lazy { PrefsFinishedWatch(prefs) }
+
+    private val lastHost by lazy { PrefsLastHostStore(prefs) }
     private val monitorProblems by lazy { IosNotificationMonitorProblemSink() }
 
     private val interaction by lazy {
@@ -242,7 +247,7 @@ class IosAppContainer(
             auth = auth,
             vault = tokenVault,
             devTunnels = devTunnels,
-            lastHost = PrefsLastHostStore(prefs),
+            lastHost = lastHost,
             sessions = HostSessionFactory { tunnel, accessToken ->
                 HostSession(
                     // The tier, plus the Notifications consent of this host when it is on (and Pro is unlocked): see PushCoordinator.
@@ -260,8 +265,8 @@ class IosAppContainer(
             interaction = interaction,
             approvalGate = approvalGate,
             note = { if (debuggable) iosLog(AUTH_TAG, it) },
-            autoConnect = { pro.unlocked.value && monitorSettings.enabled.first() },
-            afterSignOut = { monitorSettings.setEnabled(false) },
+            autoConnect = { pro.unlocked.value && monitorSettings.isOnForLast(lastHost) },
+            afterSignOut = { monitorSettings.clear() },
             sessionCache = sessionList,
             directStore = PrefsDirectHostStore(prefs),
             directVault = directVault,
@@ -324,6 +329,15 @@ class IosAppContainer(
             // The last host's Notifications off, or Pro lapsing with any on: unregister from APNs, so a registration a host kept while offline
             // reaches nothing. Pro returning registers again.
             onLastOff = { pushTokens.delete() },
+            // No arrivalStore: a push is opened by the notification extension, a process of its own that shares only a Keychain group with the
+            // app, so the app is not told when one arrives. The host's card says that it is not recorded.
+            // As on Android: a direct host's choices go with it; a tunnel host may come back under its own id.
+            onForgotten = { hostId ->
+                if (hostId.startsWith(DirectHost.ID_PREFIX)) {
+                    monitorSettings.forget(hostId)
+                    finishedWatch.forget(hostId)
+                }
+            },
         )
     }
 
@@ -371,31 +385,32 @@ class IosAppContainer(
             sink = IosNotificationInputNeededSink(canDecide = { controller.interactionAllowed.value }),
             scope = appScope,
             finished = FinishedAlerts(
-                PrefsFinishedWatch(prefs),
+                finishedWatch,
                 IosNotificationFinishedSink(),
                 viewing = { OnScreen.session(inForeground, controller.state.value) },
             ),
             problems = monitorProblems,
             entitled = pro.unlocked,
+            lastHost = lastHost,
         )
     }
 
     @Volatile
     var inForeground: Boolean = true
 
-    fun setWatchAll(on: Boolean) {
-        appScope.launch { monitor.setWatchAll(on) }
+    fun setWatchAll(hostId: String, on: Boolean) {
+        appScope.launch { monitor.setWatchAll(hostId, on) }
     }
 
     fun setWatched(resource: String, on: Boolean) {
         appScope.launch { monitor.setWatched(resource, on) }
     }
 
-    fun setMonitoring(on: Boolean) {
+    fun setMonitoring(hostId: String, on: Boolean) {
         if (on) {
             IosNotificationCategories.requestAuthorizationIfNeeded()
         }
-        appScope.launch { monitor.setEnabled(on) }
+        appScope.launch { monitor.setEnabled(hostId, on) }
     }
 
     fun decideFromNotification(chatUri: String, toolCallId: String, approve: Boolean, optionId: String?, done: (InteractResult) -> Unit) {

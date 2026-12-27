@@ -42,12 +42,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ahpclient.ai.NanoStatus
 import dev.ahpclient.app.BillingResult
-import dev.ahpclient.push.PushToggleView
 import dev.ahpclient.app.DirectEntry
 import dev.ahpclient.app.GitHubAccountView
+import dev.ahpclient.app.HostAlertRow
+import dev.ahpclient.app.SettingsGroup
 import dev.ahpclient.direct.DirectHost
 import dev.ahpclient.direct.HostExportCodec
 import dev.ahpclient.state.AiProviderKind
@@ -62,10 +64,11 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
- * Settings, away from the chat: the hosts (the GitHub sign-in, and the hosts added by address), how the app looks (the size of the text
- * in chats, the colours, the screen staying on, quick-reply suggestions), watching in the background, and what the app may do for you.
- * Each switch keeps the words that say what it does, and the two that change what the app can do still ask first in a dialog. Choosing a
- * host is not here: that is the hosts sheet of the side menu.
+ * Settings, away from the chat, grouped by task ([SettingsGroup]) with each setting in one place only: notifications, accounts (the GitHub
+ * sign-in, and the hosts added by address), how the app looks, how it interacts (quick replies, and what it may do for you), and about,
+ * legal and Pro. Each switch keeps the words that say what it does, and the two that change what the app can do still ask first in a
+ * dialog. What a host may tell this phone (push, monitoring, finished alerts) is set on the host's own card in the hosts sheet, not here:
+ * the notifications group lists the hosts and leads there. Choosing a host is that sheet's too.
  */
 @Composable
 fun SettingsScreen(
@@ -102,11 +105,10 @@ fun SettingsScreen(
     hostFiles: HostFileDriver? = null,
     /** The id of the host connected now, of either kind; null with none. Signing out or removing that host ends its connection, and the dialogs say so. */
     connectedId: String? = null,
-    monitorEnabled: Boolean = false,
+    /** The hosts and what each is set to tell this phone. Links to [onOpenHosts], where the switches are; there are none here. */
+    hostAlerts: List<HostAlertRow> = emptyList(),
+    onOpenHosts: () -> Unit = {},
     notificationsAllowed: Boolean = true,
-    onMonitorChange: (Boolean) -> Unit = {},
-    finishedAll: Boolean = false,
-    onFinishedAll: (Boolean) -> Unit = {},
     interactionAllowed: Boolean = false,
     interactionSupported: Boolean = true,
     onInteractionChange: (Boolean) -> Unit = {},
@@ -142,10 +144,6 @@ fun SettingsScreen(
     onRestorePro: (suspend () -> BillingResult)? = null,
     /** Debug-only callback to toggle between Free and Pro tiers directly from Settings; null in release builds and standard tests. */
     onDebugProChange: ((Boolean) -> Unit)? = null,
-    /** The Notifications (push) switch for the connected host; null where push is not offered, and then no switch is shown. */
-    pushToggle: PushToggleView? = null,
-    onPushChange: (Boolean) -> Unit = {},
-    onCopyText: (String) -> Unit = {},
 ) {
     ScreenScaffold(title = "Settings", onBack = onBack, backLabel = "Back", titleTag = "settings_title", modifier = modifier) {
         Column(
@@ -156,78 +154,114 @@ fun SettingsScreen(
                 .padding(bottom = 16.dp)
                 .testTag("settings_screen"),
         ) {
-            HostsSection(
-                signedIn, tokenExpiresAt, renews, onSignIn, onSignOut, direct, onAddHost, onRemoveHost, connectedId, onEditHost, hasToken,
-                AccountControls(accounts, maxAccounts, onAddAccount, onSignOutAccount, onRemoveAccount), hostFiles,
-            )
-            SectionHeader("Display")
-            TileCard(shape = connectedShape(0, 4)) { TilePadding { ThemeRow(theme, onTheme) } }
-            Spacer(Modifier.height(Design.Gap))
-            TileCard(shape = connectedShape(1, 4)) { TilePadding { KeepAwakeToggle(keepAwake, onKeepAwake) } }
-            Spacer(Modifier.height(Design.Gap))
-            TileCard(shape = connectedShape(2, 4)) { TilePadding { ShowHostOnSessionsToggle(showHostOnSessions, onShowHostOnSessions) } }
-            Spacer(Modifier.height(Design.Gap))
-            TileCard(shape = connectedShape(3, 4)) {
-                TilePadding {
-                    QuickReplyRow(
-                        mode = quickReplyMode,
-                        onChange = onQuickReplyMode,
-                        nanoStatus = nanoStatus,
-                        onDownloadNano = onDownloadNano,
-                        googleAiConfig = googleAiConfig,
-                        onSaveGoogleAiConfig = onSaveGoogleAiConfig,
-                        onSaveExternalAiConfig = onSaveExternalAiConfig,
-                        onFetchAvailableModels = onFetchAvailableModels,
-                        proUnlocked = proUnlocked,
+            SettingsGroup.entries.forEach { group ->
+                SectionHeader(group.title, Modifier.testTag("settings_group_${group.name.lowercase()}"))
+                when (group) {
+                    SettingsGroup.NOTIFICATIONS -> NotificationsGroup(hostAlerts, notificationsAllowed, onOpenHosts)
+                    SettingsGroup.ACCOUNTS -> HostsSection(
+                        signedIn, tokenExpiresAt, renews, onSignIn, onSignOut, direct, onAddHost, onRemoveHost, connectedId, onEditHost, hasToken,
+                        AccountControls(accounts, maxAccounts, onAddAccount, onSignOutAccount, onRemoveAccount), hostFiles,
                     )
+                    SettingsGroup.APPEARANCE -> {
+                        TileCard(shape = connectedShape(0, 3)) { TilePadding { ThemeRow(theme, onTheme) } }
+                        Spacer(Modifier.height(Design.Gap))
+                        TileCard(shape = connectedShape(1, 3)) { TilePadding { KeepAwakeToggle(keepAwake, onKeepAwake) } }
+                        Spacer(Modifier.height(Design.Gap))
+                        TileCard(shape = connectedShape(2, 3)) { TilePadding { ShowHostOnSessionsToggle(showHostOnSessions, onShowHostOnSessions) } }
+                    }
+                    SettingsGroup.INTERACTION -> {
+                        TileCard {
+                            TilePadding {
+                                QuickReplyRow(
+                                    mode = quickReplyMode,
+                                    onChange = onQuickReplyMode,
+                                    nanoStatus = nanoStatus,
+                                    onDownloadNano = onDownloadNano,
+                                    googleAiConfig = googleAiConfig,
+                                    onSaveGoogleAiConfig = onSaveGoogleAiConfig,
+                                    onSaveExternalAiConfig = onSaveExternalAiConfig,
+                                    onFetchAvailableModels = onFetchAvailableModels,
+                                    proUnlocked = proUnlocked,
+                                )
+                            }
+                        }
+                        // Said right above the two consents, and only of them: quick replies are the app's own.
+                        Text(
+                            if (appliesTo != null) "What this app may do, on “$appliesTo” only." else "What this app may do, on your VS Code tunnel hosts.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp).testTag("permissions_scope"),
+                        )
+                        // Two separate consents, each off by default with its own dialog: acting for the user (INTERACT), and looking after
+                        // sessions (MANAGE), which needs the first and is disabled, with the reason, while that is off.
+                        TileCard(shape = connectedShape(0, 2)) {
+                            TilePadding {
+                                InteractionToggle(
+                                    allowed = interactionAllowed,
+                                    onChange = onInteractionChange,
+                                    supported = interactionSupported,
+                                    proUnlocked = proUnlocked,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(Design.Gap))
+                        TileCard(shape = connectedShape(1, 2)) {
+                            TilePadding {
+                                ManagementToggle(
+                                    allowed = managementAllowed,
+                                    available = interactionAllowed && interactionSupported && proUnlocked,
+                                    onChange = onManagementChange,
+                                )
+                            }
+                        }
+                    }
+                    SettingsGroup.ABOUT -> {
+                        if (!proUnlocked || onDebugProChange != null || githubBuild) {
+                            ProSection(proUnlocked, onUnlockPro, onPurchasePro, onRestorePro, onDebugProChange, githubBuild)
+                            Spacer(Modifier.height(Design.Gap))
+                        }
+                        AboutSection()
+                        FeedbackSection()
+                    }
                 }
             }
-            if (!proUnlocked || onDebugProChange != null || githubBuild) {
-                ProSection(proUnlocked, onUnlockPro, onPurchasePro, onRestorePro, onDebugProChange, githubBuild)
-            }
-            SectionHeader("Background")
-            TileCard(shape = connectedShape(0, 2)) {
-                TilePadding { MonitorToggle(monitorEnabled, notificationsAllowed, onMonitorChange, proUnlocked = proUnlocked) }
-            }
-            Spacer(Modifier.height(Design.Gap))
-            TileCard(shape = connectedShape(1, if (pushToggle != null) 3 else 2)) {
-                TilePadding { FinishedAllToggle(finishedAll, monitorEnabled, onFinishedAll, proUnlocked = proUnlocked) }
-            }
-            if (pushToggle != null) {
-                Spacer(Modifier.height(Design.Gap))
-                TileCard(shape = connectedShape(2, 3)) { TilePadding { PushToggle(pushToggle, onPushChange, onCopyText) } }
-            }
-            SectionHeader("Permissions")
-            Text(
-                if (appliesTo != null) "Applies to “$appliesTo” only." else "Applies to your VS Code tunnel hosts.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).testTag("permissions_scope"),
-            )
-            // Two separate consents, each off by default with its own dialog: acting for the user (INTERACT), and looking after
-            // sessions (MANAGE), which needs the first and is disabled, with the reason, while that is off.
-            TileCard(shape = connectedShape(0, 2)) {
-                TilePadding {
-                    InteractionToggle(
-                        allowed = interactionAllowed,
-                        onChange = onInteractionChange,
-                        supported = interactionSupported,
-                        proUnlocked = proUnlocked,
-                    )
+        }
+    }
+}
+
+/**
+ * The hosts, each with what it is set to tell this phone, as links to the hosts sheet. No switch is repeated here. What does concern the
+ * whole app is said first: with notifications blocked for it, no host's switch can be heard.
+ */
+@Composable
+private fun NotificationsGroup(hosts: List<HostAlertRow>, notificationsAllowed: Boolean, onOpenHosts: () -> Unit) {
+    if (!notificationsAllowed) {
+        Text(
+            "Notifications are blocked for this app in the system settings.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).testTag("notifications_blocked"),
+        )
+    }
+    Text(
+        if (hosts.isEmpty()) "No hosts yet. Each host has its own notification switches, once you connect to it." else "Set on each host, while it is connected.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).testTag("notifications_note"),
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(Design.Gap)) {
+        hosts.forEachIndexed { index, host ->
+            TileCard(
+                shape = connectedShape(index, hosts.size),
+                onClick = onOpenHosts,
+                onClickLabel = "Open hosts",
+                modifier = Modifier.heightIn(min = 56.dp).testTag("host_alerts_${host.hostId}"),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(host.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(host.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Spacer(Modifier.height(Design.Gap))
-            TileCard(shape = connectedShape(1, 2)) {
-                TilePadding {
-                    ManagementToggle(
-                        allowed = managementAllowed,
-                        available = interactionAllowed && interactionSupported && proUnlocked,
-                        onChange = onManagementChange,
-                    )
-                }
-            }
-            AboutSection()
-            FeedbackSection()
         }
     }
 }
@@ -235,7 +269,6 @@ fun SettingsScreen(
 @Composable
 private fun AboutSection() {
     var showingAbout by rememberSaveable { mutableStateOf(false) }
-    Spacer(Modifier.height(16.dp))
     TileCard(
         onClick = { showingAbout = true },
         modifier = Modifier.testTag("about_button"),
@@ -310,7 +343,6 @@ private fun ProSection(
     var showingDialog by rememberSaveable { mutableStateOf(false) }
     val hasDialogFlow = onPurchasePro != null || onRestorePro != null
     val action: (() -> Unit)? = onUnlockPro ?: if (hasDialogFlow) ({ showingDialog = true }) else null
-    SectionHeader("Pro")
     if (githubBuild && proUnlocked) {
         // The GitHub flavor includes Pro free during the beta; say so plainly instead of showing a buy button.
         TileCard(
@@ -504,7 +536,6 @@ private fun HostsSection(
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<DirectHost?>(null) }
     var confirmingSignOut by rememberSaveable { mutableStateOf(false) }
-    SectionHeader("Hosts")
     if (accountControls.accounts.size > 1) {
         GitHubAccounts(accountControls)
     } else TileCard(modifier = Modifier.testTag("github_section")) {
@@ -1188,71 +1219,4 @@ private fun GoogleProviderConfigDialog(
 @Composable
 private fun TilePadding(content: @Composable () -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { content() }
-}
-
-/**
- * The background-monitoring switch. The whole row is the control, so the label and its state are read together and the
- * touch target is the full width. The words under it say what the current setting does, including when notifications
- * are blocked and the user would not be told.
- */
-@Composable
-internal fun MonitorToggle(enabled: Boolean, notificationsAllowed: Boolean, onChange: (Boolean) -> Unit, proUnlocked: Boolean = true) {
-    Column(modifier = Modifier.fillMaxWidth().testTag("monitor_section")) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .toggleable(value = enabled, enabled = proUnlocked, role = Role.Switch, onValueChange = onChange)
-                .testTag("monitor_toggle"),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Monitor in background", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Switch(checked = enabled, onCheckedChange = null, enabled = proUnlocked)
-        }
-        Text(
-            when {
-                !proUnlocked -> "Requires Pro."
-                !enabled -> "Off: updates only while open."
-                notificationsAllowed -> "On: stays connected and notifies you when a session needs you."
-                else -> "On, but notifications are blocked in Android settings."
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (enabled && !notificationsAllowed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("monitor_hint"),
-        )
-    }
-}
-
-/**
- * Whether to be told when any session finishes, not only the ones picked with the bell in a session's menu. The alerts come only
- * while background monitoring is on, and the words under the switch say so when it is not.
- */
-@Composable
-internal fun FinishedAllToggle(on: Boolean, monitoring: Boolean, onChange: (Boolean) -> Unit, proUnlocked: Boolean = true) {
-    Column(modifier = Modifier.fillMaxWidth().testTag("finished_all_section")) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .toggleable(value = on, enabled = proUnlocked, role = Role.Switch, onValueChange = onChange)
-                .testTag("finished_all_toggle"),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Alert when any session finishes", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Switch(checked = on, onCheckedChange = null, enabled = proUnlocked)
-        }
-        Text(
-            when {
-                !proUnlocked -> "Requires Pro."
-                on && monitoring -> "On: you are told when a session stops."
-                on -> "On, but needs Monitor in background."
-                else -> "Off: per-session alerts only."
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (on && !monitoring) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("finished_all_hint"),
-        )
-    }
 }

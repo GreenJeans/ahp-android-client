@@ -24,11 +24,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.ahpclient.app.HostRef
 import dev.ahpclient.app.AppState
 import dev.ahpclient.app.DirectEntry
+import dev.ahpclient.app.HostAlertRow
 import dev.ahpclient.app.HostCatalog
 import dev.ahpclient.app.HostEntry
 import dev.ahpclient.app.HostList
 import dev.ahpclient.direct.DirectHost
 import dev.ahpclient.app.SignInStep
+import dev.ahpclient.push.PushToggleView
 import dev.ahpclient.state.ActivityState
 import dev.ahpclient.state.AgentChoice
 import dev.ahpclient.state.ApprovalTarget
@@ -272,11 +274,20 @@ class AccessibilityTest {
     fun settingsInEveryState() {
         checkEach(
             { SettingsScreen({}) },
-            { SettingsScreen({}, monitorEnabled = true, notificationsAllowed = false) },
-            { SettingsScreen({}, monitorEnabled = true, interactionAllowed = true, managementAllowed = true) },
+            { SettingsScreen({}, hostAlerts = listOf(HostAlertRow("t", "dev-box", "All off"), HostAlertRow("u", "build-box", "Monitored")), notificationsAllowed = false) },
+            { SettingsScreen({}, interactionAllowed = true, managementAllowed = true) },
             { SettingsScreen({}, interactionSupported = false) },
-            { SettingsScreen({}, monitorEnabled = true, finishedAll = true) },
-            { SettingsScreen({}, monitorEnabled = false, finishedAll = true) },
+        )
+    }
+
+    @Test
+    fun hostAlertSwitchesInEveryState() {
+        val push = PushToggleView(checked = true, enabled = true, hint = "On.", status = "Registered on this host.")
+        checkEach(
+            { HostAlertControls(monitoring = false, {}, finishedAll = false, {}) },
+            { HostAlertControls(monitoring = true, {}, finishedAll = true, {}, push = push, lastPush = "Last push arrived 3h ago.") },
+            { HostAlertControls(monitoring = true, {}, finishedAll = true, {}, notificationsAllowed = false, shown = false) },
+            { HostAlertControls(monitoring = false, {}, finishedAll = true, {}, proUnlocked = false) },
         )
     }
 

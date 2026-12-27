@@ -37,10 +37,10 @@ class PushSettingsUi(
 
 /**
  * The Notifications switch for the connected host: its own consent, not a tier. Shown disabled with the reason when it cannot be turned on,
- * never hidden. When the host refuses this app's relay the line an operator needs is shown, with a button to copy it.
+ * never hidden. While it is on, [lastPush] says when a push last arrived, so a dead path shows. When the host refuses this app's relay the line an operator needs is shown, with a button to copy it.
  */
 @Composable
-internal fun PushToggle(view: PushToggleView, onChange: (Boolean) -> Unit, onCopy: (String) -> Unit) {
+internal fun PushToggle(view: PushToggleView, onChange: (Boolean) -> Unit, onCopy: (String) -> Unit, lastPush: String? = null) {
     Column(modifier = Modifier.fillMaxWidth().testTag("push_section")) {
         Row(
             modifier = Modifier
@@ -60,6 +60,14 @@ internal fun PushToggle(view: PushToggleView, onChange: (Boolean) -> Unit, onCop
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("push_hint"),
         )
+        if (view.checked && lastPush != null) {
+            Text(
+                lastPush,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 4.dp).testTag("push_last_arrived"),
+            )
+        }
         view.status?.let { line ->
             Text(
                 line,

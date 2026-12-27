@@ -2,7 +2,8 @@ package dev.ahpclient.data
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.ahpclient.state.FinishedWatch
+import dev.ahpclient.state.FinishedChoices
+import dev.ahpclient.state.HostChoices
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,17 +39,17 @@ class PrefsFinishedWatchInstrumentedTest {
 
     @Test
     fun nothingIsChosenUntilTheUserChooses() = runBlocking {
-        assertEquals(FinishedWatch(), open().watch.first())
+        assertEquals(FinishedChoices(), open().watch.first())
     }
 
     @Test
     fun allCanBeTurnedOnAndOff() = runBlocking {
         val prefs = open()
 
-        prefs.setAll(true)
-        assertEquals(FinishedWatch(all = true), prefs.watch.first())
-        prefs.setAll(false)
-        assertEquals(FinishedWatch(), prefs.watch.first())
+        prefs.setAll("h", true)
+        assertEquals(FinishedChoices(HostChoices(byHost = mapOf("h" to true))), prefs.watch.first())
+        prefs.setAll("h", false)
+        assertEquals(FinishedChoices(HostChoices(byHost = mapOf("h" to false))), prefs.watch.first())
     }
 
     @Test
@@ -71,10 +72,10 @@ class PrefsFinishedWatchInstrumentedTest {
         val prefs = open()
         prefs.setSession("ahp-session:/a", true)
 
-        prefs.setAll(true)
-        prefs.setAll(false)
+        prefs.setAll("h", true)
+        prefs.setAll("h", false)
 
-        assertEquals(FinishedWatch(all = false, sessions = setOf("ahp-session:/a")), prefs.watch.first())
+        assertEquals(FinishedChoices(HostChoices(byHost = mapOf("h" to false)), sessions = setOf("ahp-session:/a")), prefs.watch.first())
     }
 
     @Test
@@ -102,17 +103,17 @@ class PrefsFinishedWatchInstrumentedTest {
     fun theChoiceSurvivesReopeningTheFile() = runBlocking {
         val first = Job()
         val store = PrefsFinishedWatch(PrefsLastHostStore.dataStoreFor(file, CoroutineScope(first + Dispatchers.IO)))
-        store.setAll(true)
+        store.setAll("h", true)
         store.setSession("ahp-session:/a", true)
         first.cancelAndJoin()
 
-        assertEquals(FinishedWatch(all = true, sessions = setOf("ahp-session:/a")), open().watch.first())
+        assertEquals(FinishedChoices(HostChoices(byHost = mapOf("h" to true)), sessions = setOf("ahp-session:/a")), open().watch.first())
     }
 
     @Test
     fun aDamagedFileReadsAsNothingChosen() = runBlocking {
         file.writeBytes(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8))
 
-        assertEquals(FinishedWatch(), open().watch.first())
+        assertEquals(FinishedChoices(), open().watch.first())
     }
 }

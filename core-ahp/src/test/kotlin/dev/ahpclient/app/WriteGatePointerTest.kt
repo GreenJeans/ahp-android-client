@@ -25,9 +25,9 @@ class WriteGatePointerTest {
 
     @Test
     fun `consent off names Act for me and where it is`() {
-        assertEquals("Sending is off for this host. Turn on Act for me in Settings › Permissions.", WriteGatePointer.text(WriteGate.CONSENT_OFF, Control.SEND))
-        assertEquals("Approve and deny are off for this host. Turn on Act for me in Settings › Permissions.", WriteGatePointer.text(WriteGate.CONSENT_OFF, Control.APPROVE))
-        assertEquals("Answering is off for this host. Turn on Act for me in Settings › Permissions.", WriteGatePointer.text(WriteGate.CONSENT_OFF, Control.ANSWER))
+        assertEquals("Sending is off for this host. Turn on Act for me in Settings › Interaction.", WriteGatePointer.text(WriteGate.CONSENT_OFF, Control.SEND))
+        assertEquals("Approve and deny are off for this host. Turn on Act for me in Settings › Interaction.", WriteGatePointer.text(WriteGate.CONSENT_OFF, Control.APPROVE))
+        assertEquals("Answering is off for this host. Turn on Act for me in Settings › Interaction.", WriteGatePointer.text(WriteGate.CONSENT_OFF, Control.ANSWER))
     }
 
     @Test

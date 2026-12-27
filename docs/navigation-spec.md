@@ -160,7 +160,7 @@ The host is a full page (`Page.HOST`, `HostScreen`) with the connected host and 
   2. **Other hosts**, one list, ordered: tunnel hosts online, then direct hosts, then tunnel hosts offline; "last used" and "not encrypted" as today. The heading is drawn only when something is under it (a host, a message, or, with a host connected and no GitHub sign-in, a line saying to sign in from Settings). A tap calls `switchHost` and slides the sheet away; the drawer shows the new host's sessions as they arrive (the cached list first, H7).
   3. **Add a host by address**, opening the existing `AddHostDialog`.
   4. When not signed in to GitHub: one row, "Sign in with GitHub to see your VS Code hosts".
-  5. A footer link, **Manage hosts**, to Settings › Hosts (N5).
+  5. A footer link, **Manage hosts**, to Settings (N5), where hosts are under Accounts.
 - A refresh icon in the sheet's header; a failed tunnel list shows its message in place of the tunnel rows and leaves the direct hosts.
 - `Page.HOST` and `HostScreen` are deleted once N5 has taken the management parts. `ConnectedCard`, `HostRow`, `DirectRow` and `AddHostDialog` move into the sheet's file.
 - A host that connects under the open sheet (the cold-start auto-connect) leaves it open, now showing that host as the connected one; only a tap on a host, Disconnect or Manage hosts, a swipe, Back or the scrim closes it, and each tap slides it away with the sheet's own state (`sheetState.hide()`) before it leaves the composition. With a host connected and nothing else to list, a line says "No other hosts."
@@ -196,6 +196,8 @@ Move **management** into Settings and keep **selection** in the drawer. Choosing
 
 ### Design
 
+_Settings has since been grouped by task: the Hosts section below is now **Accounts**, after Notifications, and the two permission switches are under **Interaction** ([`look-and-feel.md`](look-and-feel.md))._
+
 - Settings gets a first section, **Hosts**:
   - **GitHub**: "Signed in. Renews itself." / "Signed in until …" with **Sign out** (the existing confirm dialog), or **Sign in with GitHub**.
   - **Hosts you added**: each direct host with its address and a remove button (the existing confirm dialog, which says the token and consent go too), and **Add a host by address**.
@@ -206,7 +208,7 @@ Move **management** into Settings and keep **selection** in the drawer. Choosing
 
 ### Acceptance criteria
 
-- [x] **AC-N5.1** Sign in, sign out (with its confirm), add and remove a direct host are all in Settings › Hosts. _Met both with nothing connected and while connected to a direct host (`AppRoot` passes `onSignIn = controller::signIn`, driving `HostCatalog.signInStep` and `GitHubSignInDialog` without dropping the live direct connection). Verified in `AppControllerDirectHostsTest`, `ScreensTest`, `HostSheetTest`, and `DirectHostsUiTest`._
+- [x] **AC-N5.1** Sign in, sign out (with its confirm), add and remove a direct host are all in Settings › Accounts (Settings › Hosts when this was met). _Met both with nothing connected and while connected to a direct host (`AppRoot` passes `onSignIn = controller::signIn`, driving `HostCatalog.signInStep` and `GitHubSignInDialog` without dropping the live direct connection). Verified in `AppControllerDirectHostsTest`, `ScreensTest`, `HostSheetTest`, and `DirectHostsUiTest`._
 - [x] **AC-N5.2** Removing the connected direct host from Settings disconnects it first and lands on the "no host" drawer (N6), and its token, cached list and consent are gone (AC-E6.4). _Verified on the controller in `AppControllerDirectHostsTest` (state `Hosts`, token, cached list and consent gone) and end-to-end in `HomeDrawerTest.removingTheConnectedDirectHostFromSettingsInAppRootDisconnectsAndReturnsToTheChooseHostDrawer` (opens Settings from the drawer in `AppRoot`, confirms removing the connected direct host, and verifies `OnConnectionChange` returns to the open home drawer showing "Choose a host" with the removed host gone from the catalog)._
 - [x] **AC-N5.3** Signing out from Settings leaves direct hosts and their tokens alone (AC-E6.4), and a live connection of either kind ends (the dialog says so while a host is connected). _Verified on the controller in `AppControllerDirectHostsTest` and `AppControllerTest`, in `DirectHostsUiTest`, and end-to-end in `HomeDrawerTest.signingOutFromSettingsWhileConnectedInAppRootWarnsAndEndsTheConnectionWhileKeepingDirectHosts` (opens Settings in `AppRoot` while signed in and connected, confirms the sign-out warning dialog, and verifies the live connection ends while saved direct hosts remain intact)._
 

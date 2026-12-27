@@ -9,9 +9,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.ComposeUIViewController
 import dev.ahpclient.push.IosNotificationPermission
 import dev.ahpclient.push.PushToggle
-import dev.ahpclient.state.FinishedWatch
+import dev.ahpclient.state.FinishedChoices
+import dev.ahpclient.state.HostChoices
 import dev.ahpclient.ui.AppRoot
-import dev.ahpclient.ui.FinishedAlertsUi
+import dev.ahpclient.ui.HostAlertsUi
 import dev.ahpclient.ui.IosPlatformUiActions
 import dev.ahpclient.ui.PushSettingsUi
 import dev.ahpclient.ui.openInBrowserOnIos
@@ -24,8 +25,8 @@ fun MainViewController(): UIViewController {
     val container = IosAppContainer.shared
     container.start()
     return ComposeUIViewController {
-        val monitorEnabled by container.monitor.enabled.collectAsState(initial = false)
-        val watch by container.monitor.finishedWatch.collectAsState(initial = FinishedWatch())
+        val monitoring by container.monitor.choices.collectAsState(initial = HostChoices())
+        val finished by container.monitor.finishedWatch.collectAsState(initial = FinishedChoices())
         var sessionRequests by remember { mutableIntStateOf(0) }
         val pushAllowed by IosNotificationPermission.allowed.collectAsState()
 
@@ -52,12 +53,12 @@ fun MainViewController(): UIViewController {
                 IosPlatformUiActions.copyToClipboard("GitHub verification code", code)
                 IosPlatformUiActions.showToast("Code copied")
             },
-            monitorEnabled = monitorEnabled,
             notificationsAllowed = true,
-            onMonitorChange = container::setMonitoring,
-            alerts = FinishedAlertsUi(
-                watch = watch,
-                onAll = container::setWatchAll,
+            hostAlerts = HostAlertsUi(
+                monitoring = monitoring,
+                finished = finished,
+                onMonitor = container::setMonitoring,
+                onFinishedAll = container::setWatchAll,
                 onSession = container::setWatched,
             ),
             sessionRequests = sessionRequests,

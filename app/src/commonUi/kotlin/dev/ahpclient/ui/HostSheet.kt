@@ -132,7 +132,7 @@ fun HostSheet(
     onDisconnectHost: ((String) -> Unit)? = null,
     /** Connects to the built-in interactive demo workspace. */
     onTryDemo: (() -> Unit)? = null,
-    /** Per-host controls drawn inside each connected host's card (the automations master switch); nothing by default. */
+    /** Per-host controls drawn inside each connected host's card (the automations master switch, its notification switches); nothing by default. */
     hostControls: @Composable (HostRef) -> Unit = {},
     /** Changes a saved direct host in place (null token = keep it): returns why not, or null when saved. Null hides the edit action. */
     onEditHost: (suspend (DirectHost, String, String, String?) -> String?)? = null,
@@ -299,7 +299,7 @@ internal fun ConnectedCard(
                 }
                 TextButton(onClick = onDisconnect, modifier = Modifier.heightIn(min = 48.dp).testTag("disconnect")) { Text("Disconnect") }
             }
-            // Settings for this host alone (the automations master switch), bound to it whichever host is shown.
+            // Settings for this host alone (the automations master switch, its notification switches), bound to it whichever host is shown.
             controls()
         }
     }

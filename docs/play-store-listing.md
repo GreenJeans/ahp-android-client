@@ -106,11 +106,11 @@ In **Play Console -> Policy and programs -> App content -> Foreground service pe
   ```text
   Hostline connects directly to the user's own self-hosted coding-agent workstation (via WebSocket over Microsoft Dev Tunnels or a local/VPN ahpd server) using the Agent Host Protocol. Most such hosts (VS Code Remote Tunnel Access, and ahpd servers without its push plugin @ahpd/push 0.16+) have no way to send a push notification, so for them the app can only detect when a long-running coding agent pauses for user approval/input or finishes its task by keeping the user-initiated WebSocket connection open while the user switches to another app or locks their phone. For a host that does run @ahpd/push, the user can instead turn on push notifications for that host (Firebase Cloud Messaging), which needs no foreground service.
 
-  The foreground service (MonitorService) runs ONLY when the user explicitly turns on the "Monitor in background" switch in Settings (or via the app's Quick Settings tile), displays an ongoing notification showing the connected host and status, and stops immediately when the user turns the switch off or disconnects.
+  The foreground service (MonitorService) runs ONLY when the user explicitly turns on the "Monitor in background" switch of a connected host, in the Hosts sheet (or via the app's Quick Settings tile), displays an ongoing notification showing the connected host and status, and stops immediately when the user turns the switch off or disconnects.
   ```
 - **Video link requirement:** Record a 20–30 second screen recording showing:
   1. Opening Hostline connected to a host.
-  2. Opening **Settings** and toggling **Monitor in background** ON.
+  2. Opening the **Hosts** sheet and toggling **Monitor in background** ON, on the connected host's card.
   3. Pulling down the Android notification shade to show the ongoing `"Monitoring <host>"` foreground service notification and an `"Input needed"` or `"Session finished"` alert.
   4. Toggling **Monitor in background** OFF and showing the ongoing notification disappearing immediately.
 
