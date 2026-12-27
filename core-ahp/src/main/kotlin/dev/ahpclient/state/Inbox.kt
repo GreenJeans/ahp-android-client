@@ -38,6 +38,9 @@ data class InboxItem(
  */
 data class Inbox(val waiting: List<InboxItem>, val finished: List<InboxItem>) {
     val total: Int get() = waiting.size + finished.size
+
+    /** The one count of session gates: the inbox button's badge and the heading over the cards both show it, so neither can differ from the cards. */
+    val gateCount: Int get() = waiting.size
     val isEmpty: Boolean get() = total == 0
 
     /** Why the first waiting card is first, or null when there is nothing to order or nothing to order it by. */

@@ -175,18 +175,26 @@ class MonitorStatusTest {
     private val sessions = listOf(idle(1), waiting(2), idle(3).copy(status = SessionStatus.IDLE or SessionStatus.IS_ARCHIVED))
 
     @Test
-    fun `online shows active sessions and how many wait, ignoring archived ones`() {
+    fun `online shows active sessions, ignoring archived ones, and how many session gates`() {
         val status = MonitorStatus.from("dev-box", sessions, ConnState.Online)
 
         assertEquals("Monitoring dev-box", status.title)
-        assertEquals("2 active sessions · 1 needs input", status.text)
+        assertEquals("2 active sessions · 1 session gate", status.text)
     }
 
     @Test
     fun `the words are singular and plural, and empty hosts say so`() {
         assertEquals("1 active session", MonitorStatus.from("h", listOf(idle(1)), ConnState.Online).text)
-        assertEquals("2 need input", MonitorStatus.from("h", listOf(waiting(1), waiting(2)), ConnState.Online).text.substringAfter("· "))
+        assertEquals("2 session gates", MonitorStatus.from("h", listOf(waiting(1), waiting(2)), ConnState.Online).text.substringAfter("· "))
         assertEquals("No active sessions", MonitorStatus.from("h", emptyList(), ConnState.Online).text)
+    }
+
+    @Test
+    fun `an archived session that waits is a gate here too, as it is in the inbox`() {
+        val archived = waiting(1).copy(status = SessionStatus.INPUT_NEEDED or SessionStatus.IS_ARCHIVED)
+
+        assertEquals("No active sessions · 1 session gate", MonitorStatus.from("h", listOf(archived), ConnState.Online).text)
+        assertEquals("1 active session · 2 session gates", MonitorStatus.from("h", listOf(archived, waiting(2)), ConnState.Online).text)
     }
 
     @Test

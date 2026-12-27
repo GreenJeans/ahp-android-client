@@ -396,7 +396,7 @@ A tile showing how many sessions wait on you ("2 waiting") while monitoring runs
 
 ### Acceptance criteria
 
-- [x] **AC-F2.1** The tile's count matches the inbox's "Waiting for you" within a few seconds. (`MonitorTileState.from` uses the same unarchived `NEEDS_INPUT` predicate as `Inbox.from`, tested in `WaitingTextTest`; `MonitorTileService` collects `monitor.status` and the live session's `root.sessions` and `connection` while listening.)
+- [x] **AC-F2.1** The tile's count matches the connected host's session gates in the inbox within a few seconds. (`MonitorTileState.from` shows `NeedsYou.line`, the sessions header's own line, which counts an archived session as `Inbox.from` does; tested in `WaitingTextTest` and `InboxTest`. `MonitorTileService` collects `monitor.status` and the live session's `root.sessions`, `root.seeded` and `connection` while listening.)
 - [x] **AC-F2.2** A tap opens the inbox from the lock screen after the phone's unlock. (`MonitorTileService.onClick` uses `unlockAndRun` when locked and launches `MainActivity` with `EXTRA_OPEN_INBOX`, which calls `controller.closeSession()`; verified on the Pixel 10 via `cmd statusbar add-tile` / `expand-settings` / `click-tile` in [`docs/verification/hardening.md`](verification/hardening.md).)
 
 ---

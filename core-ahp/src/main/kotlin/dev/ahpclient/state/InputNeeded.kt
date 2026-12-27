@@ -252,12 +252,10 @@ data class MonitorStatus(val title: String, val text: String) {
             val text = when (connection) {
                 ConnState.Online -> {
                     val active = sessions.filter { !it.status.isArchived }
-                    val waiting = active.count { it.status.activityState == ActivityState.NEEDS_INPUT }
-                    when {
-                        active.isEmpty() -> "No active sessions"
-                        waiting > 0 -> "${active.size} active ${plural(active.size)} · $waiting need${if (waiting == 1) "s" else ""} input"
-                        else -> "${active.size} active ${plural(active.size)}"
-                    }
+                    val working = if (active.isEmpty()) "No active sessions" else "${active.size} active ${plural(active.size)}"
+                    // Every gate, an archived session's too: it raises an alert and has a card in the inbox, so leaving it out would disagree with both.
+                    val gates = NeedsYou.count(sessions)
+                    if (gates > 0) "$working · ${NeedsYouCopy.gates(gates)}" else working
                 }
                 ConnState.Connecting -> "Connecting…"
                 is ConnState.Reconnecting -> "Connection lost. Reconnecting…"
@@ -272,18 +270,16 @@ data class MonitorStatus(val title: String, val text: String) {
     }
 }
 
-/** What the Quick Settings tile shows: active while monitoring runs, with the inbox's waiting count when online. */
+/** What the Quick Settings tile shows: active while monitoring runs, with the same session gates line as the sessions header when there is one. */
 data class MonitorTileState(val active: Boolean, val label: String, val subtitle: String) {
     companion object {
         const val LABEL = AppName.MONITOR
         const val OFF_SUBTITLE = "Monitoring off"
 
-        fun from(status: MonitorStatus?, sessions: List<SessionSummary>, online: Boolean): MonitorTileState {
+        /** [gates] is [NeedsYou.line]: null while the host is not online or has not sent its list, and then the tile says how the connection is. */
+        fun from(status: MonitorStatus?, gates: NeedsYouLine?): MonitorTileState {
             if (status == null) return MonitorTileState(active = false, label = LABEL, subtitle = OFF_SUBTITLE)
-            if (!online) return MonitorTileState(active = true, label = LABEL, subtitle = status.text)
-            val waiting = sessions.count { !it.status.isArchived && it.status.activityState == ActivityState.NEEDS_INPUT }
-            val subtitle = if (waiting > 0) "$waiting waiting" else "No sessions waiting"
-            return MonitorTileState(active = true, label = LABEL, subtitle = subtitle)
+            return MonitorTileState(active = true, label = LABEL, subtitle = gates?.text ?: status.text)
         }
     }
 }
