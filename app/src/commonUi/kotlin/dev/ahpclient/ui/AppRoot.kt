@@ -215,12 +215,16 @@ private fun Shell(
     val hostConnections = ArrayList<Pair<HostRef, ConnState?>>(activeHostList.size)
     val rawManageTargets = ArrayList<HostManageTarget>(activeHostList.size)
     val offlineHosts = HashMap<String, String>()
+    // Whether an empty inbox can be called empty: every connected host is online and has sent its own list.
+    var gatesKnown = activeHostList.isNotEmpty()
     for (ch in activeHostList) {
         androidx.compose.runtime.key(ch.host.id) {
             val hostSessions by ch.session.root.sessions.collectAsStateWithLifecycle()
             val hostConn by ch.session.connection.collectAsStateWithLifecycle()
             val hostCanManage by ch.session.canManage.collectAsStateWithLifecycle()
             val hostStale by ch.session.root.stale.collectAsStateWithLifecycle()
+            val hostSeeded by ch.session.root.seeded.collectAsStateWithLifecycle()
+            if (hostConn != ConnState.Online || !hostSeeded) gatesKnown = false
             val hostRoot by ch.session.root.root.collectAsStateWithLifecycle()
             val hostMissingFolders by ch.session.refusals.missingFolders.collectAsStateWithLifecycle()
             val hostWaitingSince by ch.session.episodes.since.collectAsStateWithLifecycle()
@@ -382,7 +386,7 @@ private fun Shell(
                 onOpenSession = showSession,
                 onOpenSettings = { page = Page.SETTINGS; menu.close() },
                 onNewSession = { page = Page.NEW_SESSION; menu.close() },
-                inboxCount = if (connected != null) inbox.waiting.size else null,
+                inboxCount = if (connected != null) inbox.gateCount else null,
                 onOpenInbox = { page = Page.INBOX; menu.close() },
                 stale = stale,
                 entries = multiHostEntries,
@@ -546,6 +550,7 @@ private fun Shell(
                     manage = manageActions,
                     stale = stale,
                     showHost = showHostOnSessions,
+                    gatesKnown = gatesKnown,
                 )
             }
             Page.NEW_SESSION -> if (manageActions != null) {

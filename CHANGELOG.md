@@ -9,6 +9,11 @@
 - **The live request is checked before anything is sent**, and again after the device check. If it was decided, changed or withdrawn elsewhere, nothing is sent and the card says what happened. The card then shows "Sending…" and "The host accepted it", or why not, and leaves the list only when the host's list says so. While a host cannot be reached its buttons are off, with the reason.
 - **Notifications no longer have an Approve button** (Android and iOS). The protocol does not say whether what a tool call does can be undone, so it is treated as something that cannot, and approving is done in the app. Deny stays, in the host's words if it offers its own refusal, and so does answering a single text question, unless the request was too long to show whole. The Android lock-screen version, which hides the request, has no buttons.
 
+### Session gates, counted and named honestly
+- Labels that count the sessions waiting on you, or head a list of them, now say "N session gates": the line at the head of the sessions list, its filter chip, the time group, the inbox button (spoken), the inbox heading, the monitoring notification and the Quick Settings tile. "All caught up" and "Nothing needs you" became "No session gates", since the app knows only about sessions on connected hosts. A single session's state is still "Needs you".
+- An empty inbox says "Session gates not known yet" until every connected host is online and has sent its list.
+- The Quick Settings tile and the monitoring notification count an archived session that waits on you, as the inbox and the alerts already did, so their count matches the cards. The tile names the host it counts.
+
 ### How long a session has waited on you
 - The age on a "Needs you" session, in the sessions list and the inbox, counts from when this app first saw the request that is pending, not from the session's last change. A rename or other activity no longer resets it, and a new request starts over. With several pending, the oldest counts.
 - The protocol puts no time on a request, so one that was already pending when the app first connected counts from then.

@@ -291,10 +291,10 @@ private fun Tooltip(label: String, content: @Composable () -> Unit) {
     )
 }
 
-/** The way to the inbox, with how many sessions wait on you. Said as one item: "Inbox, 2 need you". */
+/** The way to the inbox, with how many session gates it holds. Said as one item: "Inbox, 2 session gates". */
 @Composable
 private fun InboxAction(count: Int, onOpenInbox: () -> Unit) {
-    val spoken = if (count > 0) "Inbox, $count ${if (count == 1) "needs" else "need"} you" else "Inbox"
+    val spoken = NeedsYouCopy.inboxButton(count)
     Tooltip("Inbox") {
         CountOver(
             count = count.takeIf { it > 0 },

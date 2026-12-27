@@ -52,6 +52,7 @@ import dev.ahpclient.state.InboxItem
 import dev.ahpclient.state.InteractResult
 import dev.ahpclient.state.ManageMessages
 import dev.ahpclient.state.ManageResult
+import dev.ahpclient.state.NeedsYouCopy
 import dev.ahpclient.state.RequestRead
 import dev.ahpclient.state.SessionFilter
 import kotlinx.coroutines.launch
@@ -82,6 +83,8 @@ fun InboxScreen(
     now: Instant = instantNow(),
     /** "Show host on sessions": each card says which host its session is on. Off, the cards are as they always were. */
     showHost: Boolean = false,
+    /** Whether every connected host is online and has sent its own list. Until then an empty inbox says so, not that there are no gates. */
+    gatesKnown: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     var notice by remember { mutableStateOf<String?>(null) }
@@ -96,7 +99,7 @@ fun InboxScreen(
         if (inbox.isEmpty) {
             EmptyState(
                 AppIcons.InboxDuo,
-                "Nothing needs you",
+                if (gatesKnown) NeedsYouCopy.gates(0) else NeedsYouCopy.GATES_UNKNOWN,
                 modifier = Modifier.testTag("inbox_empty"),
                 body = "Sessions that wait for you, and recent ones you have not read, show up here.",
             )
@@ -110,7 +113,7 @@ fun InboxScreen(
                 if (inbox.waiting.isNotEmpty()) {
                     item(key = "waiting_header") {
                         Column {
-                            SectionHeader("Waiting for you", Modifier.testTag("inbox_waiting_header"))
+                            SectionHeader(NeedsYouCopy.gates(inbox.gateCount), Modifier.testTag("inbox_waiting_header"))
                             inbox.orderText?.let {
                                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("inbox_order"))
                             }

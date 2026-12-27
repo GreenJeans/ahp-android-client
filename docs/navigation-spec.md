@@ -82,7 +82,7 @@ The drawer stacks four full-width rows above the sessions: the host, **New sessi
 │ [📥 2]  [🗄 3]        [ + ]  [⚙] │  one row of icon buttons
 ├──────────────────────────────────┤
 │ Sessions            Updating…    │
-│ 2 in progress · 1 needs you      │
+│ 2 in progress · 1 session gate   │
 │ ( Search                      )  │
 │ …                                │
 ```

@@ -133,7 +133,7 @@ class NeedsYouUiTest {
 
         rule.onAllNodesWithTag("session_row").assertCountEquals(0)
         rule.onNodeWithText(NeedsYouCopy.FILTER_EMPTY).assertIsDisplayed()
-        line().assertTextEquals(NeedsYouCopy.CAUGHT_UP)
+        line().assertTextEquals(NeedsYouCopy.line(0, "dev-box"))
         // The chip stays, so the full list is one tap away.
         rule.onNodeWithTag("needs_you_clear").performClick()
         rule.onAllNodesWithTag("session_row").assertCountEquals(4)
@@ -181,7 +181,7 @@ class NeedsYouUiTest {
         sessions.value = listOf(working, done)
         show()
 
-        line().assertTextEquals(NeedsYouCopy.CAUGHT_UP).assertHasNoClickAction()
+        line().assertTextEquals(NeedsYouCopy.line(0, "dev-box")).assertHasNoClickAction()
     }
 
     @Test
@@ -208,7 +208,7 @@ class NeedsYouUiTest {
 
         connection.value = ConnState.Online
         rule.waitForIdle()
-        line().assertTextEquals(NeedsYouCopy.CAUGHT_UP)
+        line().assertTextEquals(NeedsYouCopy.line(0, "dev-box"))
     }
 
     @Test

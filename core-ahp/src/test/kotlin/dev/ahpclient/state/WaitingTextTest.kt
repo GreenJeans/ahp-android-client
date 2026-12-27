@@ -68,16 +68,16 @@ class WaitingTextTest {
     }
 
     @Test
-    fun `the Quick Settings tile is inactive when monitoring is off and counts unarchived waiting sessions when online`() {
+    fun `the Quick Settings tile is inactive when monitoring is off and says the header's gates line when there is one`() {
         assertEquals(
             MonitorTileState(active = false, label = "Hostline", subtitle = "Monitoring off"),
-            MonitorTileState.from(null, emptyList(), online = false),
+            MonitorTileState.from(null, null),
         )
 
         val reconnecting = MonitorStatus("Monitoring host", "Connection lost. Reconnecting…")
         assertEquals(
             MonitorTileState(active = true, label = "Hostline", subtitle = "Connection lost. Reconnecting…"),
-            MonitorTileState.from(reconnecting, emptyList(), online = false),
+            MonitorTileState.from(reconnecting, NeedsYou.line("host", ConnState.Reconnecting(attempt = 1, cause = null), seeded = true, emptyList())),
         )
 
         val base = Ahp.json.decodeFromString(com.microsoft.agenthostprotocol.generated.ListSessionsResult.serializer(), fixture("live/list-sessions.json")).items.first()
@@ -87,14 +87,20 @@ class WaitingTextTest {
             resource = "ahp-session:/w3",
             status = com.microsoft.agenthostprotocol.generated.SessionStatus.INPUT_NEEDED or com.microsoft.agenthostprotocol.generated.SessionStatus.IS_ARCHIVED,
         )
-        val onlineStatus = MonitorStatus("Monitoring host", "2 active sessions · 2 need input")
+        fun line(sessions: List<com.microsoft.agenthostprotocol.generated.SessionSummary>) = NeedsYou.line("host", ConnState.Online, seeded = true, sessions)
+        val onlineStatus = MonitorStatus("Monitoring host", "2 active sessions · 3 session gates")
         assertEquals(
-            MonitorTileState(active = true, label = "Hostline", subtitle = "2 waiting"),
-            MonitorTileState.from(onlineStatus, listOf(waiting1, waiting2, archivedWaiting), online = true),
+            MonitorTileState(active = true, label = "Hostline", subtitle = "3 session gates on host"),
+            MonitorTileState.from(onlineStatus, line(listOf(waiting1, waiting2, archivedWaiting))),
         )
         assertEquals(
-            MonitorTileState(active = true, label = "Hostline", subtitle = "No sessions waiting"),
-            MonitorTileState.from(onlineStatus, listOf(archivedWaiting), online = true),
+            MonitorTileState(active = true, label = "Hostline", subtitle = "No session gates on host"),
+            MonitorTileState.from(onlineStatus, line(emptyList())),
+        )
+        // Online, but the host's list has not arrived: no zero is claimed.
+        assertEquals(
+            "2 active sessions · 3 session gates",
+            MonitorTileState.from(onlineStatus, NeedsYou.line("host", ConnState.Online, seeded = false, emptyList())).subtitle,
         )
     }
 }

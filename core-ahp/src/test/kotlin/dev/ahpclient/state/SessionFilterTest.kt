@@ -338,7 +338,7 @@ class SessionFilterTest {
             now = now,
             zone = ZoneOffset.UTC,
         )
-        assertEquals(listOf("Needs you", "Today", "Yesterday"), byTime.groups.map { it.title })
+        assertEquals(listOf("Session gates", "Today", "Yesterday"), byTime.groups.map { it.title })
 
         val byWorkspace = SessionListModel.fromEntries(
             entries,

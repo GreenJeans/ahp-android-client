@@ -51,6 +51,31 @@ class InboxTest {
     }
 
     @Test
+    fun `every surface that counts gates gives the number of cards`() {
+        val sessions = listOf(
+            session(1, SessionStatus.INPUT_NEEDED, hoursAgo(1)),
+            session(2, SessionStatus.INPUT_NEEDED or SessionStatus.IS_ARCHIVED, hoursAgo(2)),
+            session(3, SessionStatus.INPUT_NEEDED or SessionStatus.ERROR or SessionStatus.IS_READ, hoursAgo(200)),
+            session(4, SessionStatus.IN_PROGRESS, hoursAgo(1)),
+            session(5, SessionStatus.IDLE, hoursAgo(1)),
+            session(6, SessionStatus.ERROR, hoursAgo(1)),
+        )
+        // Down to none, so the zero agrees too.
+        (sessions.size downTo 0).map { sessions.takeLast(it) }.forEach { list ->
+            val inbox = Inbox.from(list, NOW)
+            val cards = inbox.waiting.size
+            val line = NeedsYou.line("h", ConnState.Online, seeded = true, list)!!
+            val status = MonitorStatus.from("h", list, ConnState.Online)
+
+            assertEquals(cards, inbox.gateCount)
+            assertEquals(cards, line.waiting)
+            assertEquals("${NeedsYouCopy.gates(cards)} on h", MonitorTileState.from(status, line).subtitle)
+            assertEquals(cards > 0, status.text.contains("session gate"), status.text)
+            if (cards > 0) assertEquals(NeedsYouCopy.gates(cards), status.text.substringAfter(" · "))
+        }
+    }
+
+    @Test
     fun `a session that is working is not in the inbox`() {
         assertTrue(inbox(session(1, SessionStatus.IN_PROGRESS, hoursAgo(0))).isEmpty)
     }

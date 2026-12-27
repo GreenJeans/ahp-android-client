@@ -88,12 +88,14 @@ class InboxUiTest {
         canDecide: Boolean = true,
         withManage: Boolean = true,
         offline: Map<String, String> = emptyMap(),
+        gatesKnown: Boolean = true,
     ) = rule.setContent {
         AhpTheme {
             InboxScreen(
                 inbox = inbox, details = details, onBack = { d.backs++ }, onOpen = { d.opened += it }, canDecide = canDecide,
                 onDecide = { it, onSending -> onSending(); d.gate?.await(); d.decided += listOf(it.chat, it.toolCallId, it.approve, it.optionId); d.result },
                 manage = if (withManage) manage(d) else null, offline = offline, onReread = { d.reread += it.row.resource },
+                gatesKnown = gatesKnown,
             )
         }
     }
@@ -101,12 +103,28 @@ class InboxUiTest {
     // ---- empty and structure -----------------------------------------------------------------------------------
 
     @Test
-    fun anEmptyInboxSaysNothingNeedsYou() {
+    fun anEmptyInboxSaysThereAreNoSessionGates() {
         show(Inbox(emptyList(), emptyList()))
 
         rule.onNodeWithTag("inbox_empty").assertIsDisplayed()
-        rule.onNodeWithText("Nothing needs you").assertIsDisplayed()
+        rule.onNodeWithText("No session gates").assertIsDisplayed()
         rule.onAllNodesWithTag("inbox_list").assertCountEquals(0)
+    }
+
+    @Test
+    fun anEmptyInboxClaimsNoZeroBeforeEveryHostHasSentItsList() {
+        show(Inbox(emptyList(), emptyList()), gatesKnown = false)
+
+        rule.onNodeWithText("Session gates not known yet").assertIsDisplayed()
+        rule.onNodeWithText("No session gates").assertDoesNotExist()
+    }
+
+    @Test
+    fun theHeadingCountsTheGateCards() {
+        show(Inbox(listOf(waiting(1), waiting(2)), listOf(finished(3))))
+
+        rule.onNodeWithTag("inbox_waiting_header").assertTextEquals("2 session gates")
+        rule.onAllNodesWithTag("inbox_waiting").assertCountEquals(2)
     }
 
     @Test
