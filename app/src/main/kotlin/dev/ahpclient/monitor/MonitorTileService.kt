@@ -9,8 +9,8 @@ import android.service.quicksettings.TileService
 import dev.ahpclient.AhpApp
 import dev.ahpclient.MainActivity
 import dev.ahpclient.app.AppState
-import dev.ahpclient.state.ConnState
 import dev.ahpclient.state.MonitorTileState
+import dev.ahpclient.state.NeedsYou
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -23,8 +23,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
- * The Quick Settings tile (F2): shows whether background monitoring is running and how many sessions are waiting on the
- * user. Tapping it opens the app on the inbox (after unlocking, if the phone is locked). It does not toggle monitoring
+ * The Quick Settings tile (F2): shows whether background monitoring is running and how many session gates the connected host
+ * has. Tapping it opens the app on the inbox (after unlocking, if the phone is locked). It does not toggle monitoring
  * itself, because Android does not reliably allow a tile to start a foreground service from the background.
  */
 class MonitorTileService : TileService() {
@@ -37,18 +37,15 @@ class MonitorTileService : TileService() {
         super.onStartListening()
         container.start()
         job?.cancel()
-        val sessionState = container.controller.state.flatMapLatest { state ->
-            val session = (state as? AppState.Connected)?.session
-            if (session == null) {
-                flowOf(emptyList<com.microsoft.agenthostprotocol.generated.SessionSummary>() to false)
-            } else {
-                combine(session.root.sessions, session.connection) { list, conn -> list to (conn == ConnState.Online) }
+        val gates = container.controller.state.flatMapLatest { state ->
+            val connected = state as? AppState.Connected ?: return@flatMapLatest flowOf(null)
+            val session = connected.session
+            combine(session.root.sessions, session.connection, session.root.seeded) { list, conn, seeded ->
+                NeedsYou.line(connected.host.name, conn, seeded, list)
             }
         }
         job = scope.launch {
-            combine(container.monitor.status, sessionState) { status, (sessions, online) ->
-                MonitorTileState.from(status, sessions, online)
-            }.collect(::applyTile)
+            combine(container.monitor.status, gates) { status, line -> MonitorTileState.from(status, line) }.collect(::applyTile)
         }
     }
 

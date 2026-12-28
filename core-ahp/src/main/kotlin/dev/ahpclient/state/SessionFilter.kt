@@ -167,7 +167,7 @@ data class SessionFilter(
             now: Instant,
             zone: ZoneId = systemDefaultZone(),
         ): String {
-            if (session.status.activityState == ActivityState.NEEDS_INPUT) return "Needs you"
+            if (session.status.activityState == ActivityState.NEEDS_INPUT) return NeedsYouCopy.GATES
             val iso = ordering.timestampOf(session)
             val instant = try {
                 parseInstant(iso)

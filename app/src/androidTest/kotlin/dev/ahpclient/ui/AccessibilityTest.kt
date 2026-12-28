@@ -33,9 +33,12 @@ import dev.ahpclient.app.SignInStep
 import dev.ahpclient.push.PushToggleView
 import dev.ahpclient.state.ActivityState
 import dev.ahpclient.state.AgentChoice
-import dev.ahpclient.state.ApprovalTarget
+import dev.ahpclient.state.AskCard
+import dev.ahpclient.state.AskChoice
+import dev.ahpclient.state.AskLine
+import dev.ahpclient.state.AskWay
+import dev.ahpclient.state.SeenCall
 import dev.ahpclient.state.ChangeStats
-import dev.ahpclient.state.DecisionOption
 import dev.ahpclient.state.Inbox
 import dev.ahpclient.state.InboxItem
 import dev.ahpclient.state.RequestRead
@@ -152,17 +155,23 @@ class AccessibilityTest {
     fun theInboxInEveryState() {
         fun row(n: Int, state: ActivityState, changes: ChangeStats? = null) =
             SessionRow("ahp-session:/s$n", "Session $n", "repo-$n", state, isRead = false, isArchived = false, whenText = "${n}h", chatCount = 1, changes = changes)
-        val tool = ApprovalTarget("ahp-chat:/c1", "call-1")
-        val options = ApprovalTarget("ahp-chat:/c2", "call-2", listOf(DecisionOption("no", "Not now", false), DecisionOption("once", "Allow once", true)))
+        val seen = SeenCall("run", null, emptyList(), null, null)
+        fun read(text: String, way: AskWay, vararg details: AskLine) = RequestRead(text, ask = AskCard(text, null, details.toList(), way))
+        val tool = AskWay.Here("ahp-chat:/c1", "call-1", listOf(AskChoice("Deny it", false, null), AskChoice("Approve it", true, null)), seen)
+        val options = AskWay.Here("ahp-chat:/c2", "call-2", listOf(AskChoice("Not now", false, "no"), AskChoice("Allow once", true, "once")), seen)
         val waiting = listOf(InboxItem(row(1, ActivityState.NEEDS_INPUT), "a"), InboxItem(row(2, ActivityState.NEEDS_INPUT), "b"), InboxItem(row(3, ActivityState.NEEDS_INPUT), "c"))
         val finished = listOf(InboxItem(row(4, ActivityState.IDLE, ChangeStats(1072, 8, 3)), "d"), InboxItem(row(5, ActivityState.ERROR), "e"))
-        val details = mapOf("ahp-session:/s1" to RequestRead("Run in Terminal: ls", tool), "ahp-session:/s2" to RequestRead("Which season?", null), "ahp-session:/s3" to RequestRead("Run it", options))
+        val details = mapOf(
+            "ahp-session:/s1" to read("Run in Terminal: ls", tool, AskLine("command", "ls")),
+            "ahp-session:/s2" to read("Which season?", AskWay.InSession("Questions are answered in the session.", "Open to answer")),
+            "ahp-session:/s3" to read("Run it", options, AskLine("command", "x".repeat(AskCard.MAX_CARD_CHARS + 1))),
+        )
         val manage = manageActions()
         checkEach(
-            { InboxScreen(Inbox(emptyList(), emptyList()), emptyMap(), {}, {}, canDecide = true, onDecide = { _, _, _, _ -> InteractResult.Sent(DispatchOutcome.Accepted) }, manage = null) },
-            { InboxScreen(Inbox(waiting, finished), details, {}, {}, canDecide = true, onDecide = { _, _, _, _ -> InteractResult.Sent(DispatchOutcome.Accepted) }, manage = manage) },
-            { InboxScreen(Inbox(waiting, finished), details, {}, {}, canDecide = false, onDecide = { _, _, _, _ -> InteractResult.Sent(DispatchOutcome.Accepted) }, manage = null) },
-            { InboxScreen(Inbox(waiting, emptyList()), emptyMap(), {}, {}, canDecide = true, onDecide = { _, _, _, _ -> InteractResult.Sent(DispatchOutcome.Accepted) }, manage = manage) },
+            { InboxScreen(Inbox(emptyList(), emptyList()), emptyMap(), {}, {}, canDecide = true, onDecide = { _, _ -> InteractResult.Sent(DispatchOutcome.Accepted) }, manage = null) },
+            { InboxScreen(Inbox(waiting, finished), details, {}, {}, canDecide = true, onDecide = { _, _ -> InteractResult.Sent(DispatchOutcome.Accepted) }, manage = manage) },
+            { InboxScreen(Inbox(waiting, finished), details, {}, {}, canDecide = false, onDecide = { _, _ -> InteractResult.Sent(DispatchOutcome.Accepted) }, manage = null) },
+            { InboxScreen(Inbox(waiting, emptyList()), emptyMap(), {}, {}, canDecide = true, onDecide = { _, _ -> InteractResult.Sent(DispatchOutcome.Accepted) }, manage = manage) },
         )
     }
 

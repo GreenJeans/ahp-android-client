@@ -64,7 +64,7 @@ class SessionListModelTest {
         assertEquals(1, m.needsInput)
         assertEquals(1, m.inProgress)
         assertEquals(1, m.errors)
-        assertEquals("1 needs you · 1 working · 1 error", m.summary)
+        assertEquals("1 session gate · 1 working · 1 error", m.summary)
     }
 
     @Test
@@ -72,7 +72,7 @@ class SessionListModelTest {
         val idle = sessions.filter { it.title == "Session B" || it.title == "Session D" }
 
         assertEquals("", model(list = idle).summary)
-        assertEquals("2 need you", SessionListModel(emptyList(), needsInput = 2, inProgress = 0, errors = 0, hiddenArchived = 0, total = 2).summary)
+        assertEquals("2 session gates", SessionListModel(emptyList(), needsInput = 2, inProgress = 0, errors = 0, hiddenArchived = 0, total = 2).summary)
     }
 
     @Test

@@ -12,7 +12,7 @@ import dev.ahpclient.state.InteractMessages
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * What a notification's Approve and Deny buttons carry: only which tool call to decide. What it is, whether it is still
+ * What a notification's Deny button carries: only which tool call to refuse. What it is, whether it is still
  * waiting and whether it may be decided are all read from the live chat when the button is pressed, never from the button.
  */
 const val EXTRA_CHAT_URI = "dev.ahpclient.extra.CHAT_URI"
@@ -24,7 +24,7 @@ const val KEY_TEXT_REPLY = "dev.ahpclient.extra.TEXT_REPLY"
 const val ACTION_ANSWER_QUESTION = "dev.ahpclient.action.ANSWER_QUESTION"
 
 /**
- * The Deny button on a "needs your approval" notification. Saying no needs no device check, so it works from the lock screen
+ * The Deny button on a "needs your approval" notification, which has no Approve: that is decided in the app. Saying no needs no device check, so it works from the lock screen
  * without a prompt. It is not exported, and its intent is immutable, so only this app's own notification can reach it.
  */
 class DecisionReceiver : BroadcastReceiver() {
@@ -40,7 +40,7 @@ class DecisionReceiver : BroadcastReceiver() {
         // A receiver may not run for long; if the host is slow the decision carries on without holding it open. The budget is longer than the
         // time the decision allows itself to reach the host and read the chat, so "Open the app to answer" can still be shown from here.
         Handler(Looper.getMainLooper()).postDelayed(finish, RECEIVER_BUDGET_MS)
-        (app as AhpApp).container.decideFromNotification(chat, call, approve = false, optionId = option) { result ->
+        (app as AhpApp).container.denyFromNotification(chat, call, optionId = option) { result ->
             Toast.makeText(app, InteractMessages.describeDecision(approved = false, result), Toast.LENGTH_LONG).show()
             finish()
         }

@@ -9,6 +9,7 @@ import dev.ahpclient.app.MonitorService
 import dev.ahpclient.state.FinishedSession
 import dev.ahpclient.state.FinishedText
 import dev.ahpclient.state.InputNeeded
+import dev.ahpclient.state.NotificationDecisions
 import platform.UIKit.UIApplication
 import platform.UIKit.UIBackgroundTaskInvalid
 import platform.UserNotifications.UNAuthorizationOptionAlert
@@ -67,22 +68,17 @@ class IosMonitorService : MonitorService {
 object IosNotificationCategories {
     val CATEGORY_APPROVAL: String = "AHP_INPUT_APPROVAL"
     val CATEGORY_QUESTION: String = "AHP_INPUT_QUESTION"
-    val ACTION_APPROVE: String = "AHP_ACTION_APPROVE"
     val ACTION_DENY: String = "AHP_ACTION_DENY"
     val ACTION_REPLY: String = "AHP_ACTION_ANSWER"
 
     val KEY_SESSION_URI: String = "sessionUri"
     val KEY_CHAT_URI: String = "chatUri"
     val KEY_ITEM_ID: String = "itemId"
-    val KEY_APPROVE_OPTION_ID: String = "optionId"
+    val KEY_DENY_OPTION_ID: String = "optionId"
 
     fun registerCategories() {
         val center = UNUserNotificationCenter.currentNotificationCenter()
-        val approveAction = UNNotificationAction.actionWithIdentifier(
-            identifier = ACTION_APPROVE,
-            title = "Approve",
-            options = UNNotificationActionOptionAuthenticationRequired,
-        )
+        // No Approve: that is decided in the app (see NotificationDecisions).
         val denyAction = UNNotificationAction.actionWithIdentifier(
             identifier = ACTION_DENY,
             title = "Deny",
@@ -90,7 +86,7 @@ object IosNotificationCategories {
         )
         val approvalCategory = UNNotificationCategory.categoryWithIdentifier(
             identifier = CATEGORY_APPROVAL,
-            actions = listOf(approveAction, denyAction),
+            actions = listOf(denyAction),
             intentIdentifiers = emptyList<String>(),
             options = 0u,
         )
@@ -129,21 +125,20 @@ class IosNotificationInputNeededSink(
     override fun post(request: InputNeeded) {
         val content = UNMutableNotificationContent().apply {
             setTitle(request.title)
-            setBody(request.detail ?: "Needs your input")
+            setBody(NotificationDecisions.body(request) ?: "Needs your input")
             setSound(UNNotificationSound.defaultSound())
         }
         val userInfo = LinkedHashMap<Any?, Any?>()
         userInfo[IosNotificationCategories.KEY_SESSION_URI] = request.resource
         if (canDecide()) {
-            request.approval?.let { approval ->
+            val refusal = NotificationDecisions.refusal(request)
+            request.approval?.takeIf { refusal != null }?.let { approval ->
                 content.setCategoryIdentifier(IosNotificationCategories.CATEGORY_APPROVAL)
                 userInfo[IosNotificationCategories.KEY_CHAT_URI] = approval.chat
                 userInfo[IosNotificationCategories.KEY_ITEM_ID] = approval.toolCallId
-                approval.options.firstOrNull { it.approves }?.id?.let { optionId ->
-                    userInfo[IosNotificationCategories.KEY_APPROVE_OPTION_ID] = optionId
-                }
+                refusal?.optionId?.let { userInfo[IosNotificationCategories.KEY_DENY_OPTION_ID] = it }
             }
-            request.question?.let { question ->
+            NotificationDecisions.answer(request)?.let { question ->
                 content.setCategoryIdentifier(IosNotificationCategories.CATEGORY_QUESTION)
                 userInfo[IosNotificationCategories.KEY_CHAT_URI] = question.chat
                 userInfo[IosNotificationCategories.KEY_ITEM_ID] = question.requestId

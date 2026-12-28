@@ -57,6 +57,7 @@ import dev.ahpclient.state.HostSession
 import dev.ahpclient.state.HostSessionEntry
 import dev.ahpclient.state.HostTerminalEntry
 import dev.ahpclient.state.Inbox
+import dev.ahpclient.state.AskText
 import dev.ahpclient.state.InboxReader
 import dev.ahpclient.state.InteractMessages
 import dev.ahpclient.state.ManageResult
@@ -218,17 +219,23 @@ private fun Shell(
     val multiHostEntries = ArrayList<HostSessionEntry>()
     val hostConnections = ArrayList<Pair<HostRef, ConnState?>>(activeHostList.size)
     val rawManageTargets = ArrayList<HostManageTarget>(activeHostList.size)
+    val offlineHosts = HashMap<String, String>()
+    // Whether an empty inbox can be called empty: every connected host is online and has sent its own list.
+    var gatesKnown = activeHostList.isNotEmpty()
     for (ch in activeHostList) {
         androidx.compose.runtime.key(ch.host.id) {
             val hostSessions by ch.session.root.sessions.collectAsStateWithLifecycle()
             val hostConn by ch.session.connection.collectAsStateWithLifecycle()
             val hostCanManage by ch.session.canManage.collectAsStateWithLifecycle()
             val hostStale by ch.session.root.stale.collectAsStateWithLifecycle()
+            val hostSeeded by ch.session.root.seeded.collectAsStateWithLifecycle()
+            if (hostConn != ConnState.Online || !hostSeeded) gatesKnown = false
             val hostRoot by ch.session.root.root.collectAsStateWithLifecycle()
             val hostMissingFolders by ch.session.refusals.missingFolders.collectAsStateWithLifecycle()
             val hostWaitingSince by ch.session.episodes.since.collectAsStateWithLifecycle()
             hostSessions.mapTo(multiHostEntries) { s -> HostSessionEntry(host = ch.host, summary = s, waitingSince = hostWaitingSince[s.resource]) }
             hostConnections += ch.host to hostConn
+            AskText.offline(hostConn, hostStale)?.let { offlineHosts[ch.host.id] = it }
             if (hostCanManage && !hostStale) {
                 val hostManager = remember(controller, ch.session) { controller.managerFor(ch.session) }
                 val target = remember(hostManager, ch.host.id, ch.host.name, hostRoot, hostSessions, hostMissingFolders) {
@@ -384,7 +391,7 @@ private fun Shell(
                 onOpenSession = showSession,
                 onOpenSettings = { page = Page.SETTINGS; menu.close() },
                 onNewSession = { page = Page.NEW_SESSION; menu.close() },
-                inboxCount = if (connected != null) inbox.waiting.size else null,
+                inboxCount = if (connected != null) inbox.gateCount else null,
                 onOpenInbox = { page = Page.INBOX; menu.close() },
                 stale = stale,
                 entries = multiHostEntries,
@@ -523,10 +530,16 @@ private fun Shell(
                         controller.showSession(uri, targetHostId)
                     },
                     canDecide = interactionAllowed,
-                    onDecide = { chat, call, approve, option -> controller.decideToolCall(chat, call, approve, option) },
+                    onDecide = { decision, onSending ->
+                        controller.decideToolCall(decision.chat, decision.toolCallId, decision.approve, decision.optionId, seen = decision.seen, onSending = onSending)
+                    },
+                    offline = offlineHosts,
+                    onReread = reader::reread,
+                    now = now,
                     manage = manageActions,
                     stale = stale,
                     showHost = showHostOnSessions,
+                    gatesKnown = gatesKnown,
                 )
             }
             Page.NEW_SESSION -> if (manageActions != null) {

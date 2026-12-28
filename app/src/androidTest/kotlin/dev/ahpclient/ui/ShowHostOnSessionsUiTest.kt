@@ -106,7 +106,7 @@ class ShowHostOnSessionsUiTest {
 
     private fun inbox(showHost: Boolean) = rule.setContent {
         AhpTheme {
-            InboxScreen(inbox = inbox, details = emptyMap(), onBack = {}, onOpen = {}, canDecide = false, onDecide = { _, _, _, _ -> error("unused") }, manage = null, showHost = showHost)
+            InboxScreen(inbox = inbox, details = emptyMap(), onBack = {}, onOpen = {}, canDecide = false, onDecide = { _, _ -> error("unused") }, manage = null, showHost = showHost)
         }
     }
 

@@ -521,7 +521,7 @@ class SessionScreensTest {
     fun theInboxEntrySaysNeedsForOne() {
         showSessions(inboxCount = 1)
 
-        rule.onNodeWithTag("drawer_inbox").assertContentDescriptionEquals("Inbox, 1 needs you")
+        rule.onNodeWithTag("drawer_inbox").assertContentDescriptionEquals("Inbox, 1 session gate")
     }
 
     @Test

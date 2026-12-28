@@ -522,7 +522,7 @@ class MonitorCoordinatorTest {
         host.root.replaceCatalog(host.root.sessions.value.map { it.copy(status = SessionStatus.IDLE) })
         runCurrent()
 
-        assertTrue(before.contains("need"), before)
+        assertEquals("5 active sessions · 1 session gate", before)
         assertEquals("6 active sessions", rig.coordinator.status.value!!.text)
     }
     private fun working(host: HostSession, title: String, status: SessionStatus) {

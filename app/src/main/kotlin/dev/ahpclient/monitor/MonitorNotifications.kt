@@ -15,6 +15,8 @@ import dev.ahpclient.app.FinishedSink
 import dev.ahpclient.app.InputNeededSink
 import dev.ahpclient.app.MonitorProblemSink
 import dev.ahpclient.state.ApprovalTarget
+import dev.ahpclient.state.AskChoice
+import dev.ahpclient.state.NotificationDecisions
 import dev.ahpclient.state.FinishedSession
 import dev.ahpclient.state.FinishedText
 import dev.ahpclient.state.InputNeeded
@@ -111,11 +113,10 @@ class NotificationMonitorProblemSink(private val context: Context) : MonitorProb
  * title beside it; when that could not be read in time it is the title alone. Both can be sensitive, so a phone set to hide
  * sensitive content shows only that something needs input.
  *
- * When what it waits for is one tool call and the app may act for the user ([canDecide]), the notification also has buttons,
- * on the lock screen version too: a plain Deny and Approve, or, when the host offered options of its own, those options in
- * the host's words (at most three, the refusal first). A refusal needs no check. An approval opens a screenless activity so the
- * phone's own device check can appear (after unlocking, on a locked phone) and name the tool, and the option, before anything
- * is sent. The buttons carry only which call and option to decide; the live chat is what says whether it still can be.
+ * When what it waits for is one tool call and the app may act for the user ([canDecide]), the notification also has a button to refuse it, or
+ * for a single free-text question a field to answer it. It never offers an approval, which is made in the app ([NotificationDecisions]
+ * says why, and holds these rules). The lock screen version has no buttons, since it does not show what they would decide. A button
+ * carries only which call and option to refuse; the live chat is what says whether it still can be.
  */
 class NotificationInputNeededSink(
     private val context: Context,
@@ -146,18 +147,13 @@ class NotificationInputNeededSink(
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
         request.detail?.let { detail ->
-            builder.setSubText(request.title).setStyle(Notification.BigTextStyle().bigText(detail))
+            builder.setSubText(request.title).setStyle(Notification.BigTextStyle().bigText(NotificationDecisions.body(request) ?: detail))
         }
-        request.approval?.takeIf { canDecide() }?.let { target ->
-            decisionActions(request.resource, target).forEach { action ->
-                builder.addAction(action)
-                lockScreen.addAction(action)
+        if (canDecide()) {
+            request.approval?.let { target ->
+                NotificationDecisions.refusal(request)?.let { builder.addAction(refusalAction(request.resource, target, it)) }
             }
-        }
-        request.question?.takeIf { canDecide() }?.let { target ->
-            val action = answerAction(request.resource, target)
-            builder.addAction(action)
-            lockScreen.addAction(action)
+            NotificationDecisions.answer(request)?.let { builder.addAction(answerAction(request.resource, it)) }
         }
         builder.setPublicVersion(lockScreen.build())
         manager.notify(request.resource, NOTIFICATION_ID, builder.build())
@@ -234,49 +230,30 @@ class NotificationInputNeededSink(
         return Notification.Action.Builder(icon, "Answer", pending).addRemoteInput(input).build()
     }
 
-    private class Button(val label: String, val approves: Boolean, val optionId: String?)
-
-    private fun decisionActions(resource: String, target: ApprovalTarget): List<Notification.Action> {
-        val icon = Icon.createWithResource(context, R.drawable.ic_notification)
-        // With no options of its own the host expects a plain approve or deny; with options, its own words are the buttons.
-        val buttons = if (target.options.isEmpty()) {
-            listOf(Button("Deny", approves = false, optionId = null), Button("Approve", approves = true, optionId = null))
-        } else {
-            target.options.map { Button(it.label, it.approves, it.id) }
-        }
-        return buttons.map { button ->
-            val pending = if (button.approves) {
-                PendingIntent.getActivity(
-                    context,
-                    0,
-                    decisionIntent(Intent(context, ApproveActivity::class.java), resource, target, "approve", button.optionId),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
-            } else {
-                PendingIntent.getBroadcast(
-                    context,
-                    0,
-                    decisionIntent(Intent(context, DecisionReceiver::class.java).setAction(ACTION_DENY_TOOL_CALL), resource, target, "deny", button.optionId),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
-            }
-            Notification.Action.Builder(icon, button.label, pending).build()
-        }
+    private fun refusalAction(resource: String, target: ApprovalTarget, refusal: AskChoice): Notification.Action {
+        val pending = PendingIntent.getBroadcast(
+            context,
+            0,
+            refusalIntent(resource, target, refusal.optionId),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_notification), refusal.label, pending).build()
     }
 
     /**
      * Android treats two intents that differ only in their extras as the same one, so a second notification's buttons would
-     * overwrite the first's. The data address differs for every session, call, button and option, which keeps each button its own.
+     * overwrite the first's. The data address differs for every session, call and option, which keeps each button its own.
      */
-    private fun decisionIntent(intent: Intent, resource: String, target: ApprovalTarget, button: String, optionId: String?): Intent =
-        intent
+    private fun refusalIntent(resource: String, target: ApprovalTarget, optionId: String?): Intent =
+        Intent(context, DecisionReceiver::class.java)
+            .setAction(ACTION_DENY_TOOL_CALL)
             .putExtra(EXTRA_CHAT_URI, target.chat)
             .putExtra(EXTRA_TOOL_CALL_ID, target.toolCallId)
             .apply { if (optionId != null) putExtra(EXTRA_OPTION_ID, optionId) }
             .setData(
                 Uri.Builder()
                     .scheme("ahp-decision")
-                    .authority(button)
+                    .authority("deny")
                     .appendQueryParameter("session", resource)
                     .appendQueryParameter("chat", target.chat)
                     .appendQueryParameter("call", target.toolCallId)

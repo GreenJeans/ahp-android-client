@@ -1,6 +1,8 @@
 package dev.ahpclient.app
 
+import dev.ahpclient.platform.instantNow
 import dev.ahpclient.state.ApprovalTarget
+import dev.ahpclient.state.AskCard
 import dev.ahpclient.state.HostSession
 import dev.ahpclient.state.QuestionTarget
 import dev.ahpclient.state.RequestRead
@@ -22,7 +24,7 @@ object WaitingRequests {
                 .first { (loaded, error) -> loaded != null || error != null }
                 .first ?: return null
             val text = WaitingText.of(state.inputNeeded.orEmpty())
-            return RequestRead(text, ApprovalTarget.from(state), QuestionTarget.from(state))
+            return RequestRead(text, ApprovalTarget.from(state), QuestionTarget.from(state), AskCard.from(state), instantNow())
         } finally {
             session.closeSession(resource)
         }

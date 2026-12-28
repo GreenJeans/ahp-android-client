@@ -18,7 +18,7 @@ object NeedsYou {
 
     /**
      * The header line, or null when nothing may be said (F-2): only while [connection] is [ConnState.Online] and the host's own list has
-     * [seeded]. Before that a zero would be a guess, so there is no line at all rather than a false "All caught up".
+     * [seeded]. Before that a zero would be a guess, so there is no line at all rather than a false "No session gates".
      */
     fun line(hostName: String?, connection: ConnState?, seeded: Boolean, sessions: List<SessionSummary>): NeedsYouLine? {
         if (hostName == null || connection != ConnState.Online || !seeded) return null
@@ -32,16 +32,29 @@ data class NeedsYouLine(val waiting: Int, val hostName: String) {
     val tappable: Boolean get() = waiting > 0
 }
 
-/** The needs-you words, kept together so review can change them in one place. */
+/**
+ * The needs-you words, kept together so review can change them in one place. A label that counts sessions waiting on the person, or heads a
+ * list of them, says "session gates": that is the set the app has. It never says "needs you" or "all caught up", which would claim to know
+ * everything that waits on the person, on every host and outside the app too. One session is one gate, however many requests it has.
+ */
 object NeedsYouCopy {
-    const val CAUGHT_UP = "All caught up"
-    const val FILTER_CHIP = "Waiting on you"
-    const val CLEAR_FILTER = "Clear waiting filter"
-    const val FILTER_EMPTY = "Nothing is waiting on you now."
+    /** Heads a list of gates that has no count of its own: the time group and the filter chip. */
+    const val GATES = "Session gates"
+    const val FILTER_CHIP = GATES
+    const val CLEAR_FILTER = "Clear session gates filter"
+    const val FILTER_EMPTY = "No session gates on this host now."
 
-    fun line(waiting: Int, hostName: String): String = when (waiting) {
-        0 -> CAUGHT_UP
-        1 -> "1 session waiting on you on $hostName"
-        else -> "$waiting sessions waiting on you on $hostName"
+    /** Said in place of a zero while a connected host's own list has not arrived, or the host cannot be reached. */
+    const val GATES_UNKNOWN = "Session gates not known yet"
+
+    fun gates(count: Int): String = when (count) {
+        0 -> "No session gates"
+        1 -> "1 session gate"
+        else -> "$count session gates"
     }
+
+    fun line(waiting: Int, hostName: String): String = "${gates(waiting)} on $hostName"
+
+    /** What a screen reader says for the inbox button, whose badge shows only the number. */
+    fun inboxButton(count: Int): String = if (count > 0) "Inbox, ${gates(count)}" else "Inbox"
 }

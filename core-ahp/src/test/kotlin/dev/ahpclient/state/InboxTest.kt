@@ -51,6 +51,31 @@ class InboxTest {
     }
 
     @Test
+    fun `every surface that counts gates gives the number of cards`() {
+        val sessions = listOf(
+            session(1, SessionStatus.INPUT_NEEDED, hoursAgo(1)),
+            session(2, SessionStatus.INPUT_NEEDED or SessionStatus.IS_ARCHIVED, hoursAgo(2)),
+            session(3, SessionStatus.INPUT_NEEDED or SessionStatus.ERROR or SessionStatus.IS_READ, hoursAgo(200)),
+            session(4, SessionStatus.IN_PROGRESS, hoursAgo(1)),
+            session(5, SessionStatus.IDLE, hoursAgo(1)),
+            session(6, SessionStatus.ERROR, hoursAgo(1)),
+        )
+        // Down to none, so the zero agrees too.
+        (sessions.size downTo 0).map { sessions.takeLast(it) }.forEach { list ->
+            val inbox = Inbox.from(list, NOW)
+            val cards = inbox.waiting.size
+            val line = NeedsYou.line("h", ConnState.Online, seeded = true, list)!!
+            val status = MonitorStatus.from("h", list, ConnState.Online)
+
+            assertEquals(cards, inbox.gateCount)
+            assertEquals(cards, line.waiting)
+            assertEquals("${NeedsYouCopy.gates(cards)} on h", MonitorTileState.from(status, line).subtitle)
+            assertEquals(cards > 0, status.text.contains("session gate"), status.text)
+            if (cards > 0) assertEquals(NeedsYouCopy.gates(cards), status.text.substringAfter(" · "))
+        }
+    }
+
+    @Test
     fun `a session that is working is not in the inbox`() {
         assertTrue(inbox(session(1, SessionStatus.IN_PROGRESS, hoursAgo(0))).isEmpty)
     }
@@ -103,7 +128,7 @@ class InboxTest {
     }
 
     @Test
-    fun `waiting sessions are ordered like the side menu, most recent first`() {
+    fun `waiting sessions whose start is not known are ordered like the side menu, most recent first`() {
         val inbox = inbox(
             session(1, SessionStatus.INPUT_NEEDED, hoursAgo(9)),
             session(2, SessionStatus.INPUT_NEEDED, hoursAgo(1)),
@@ -111,6 +136,26 @@ class InboxTest {
         )
 
         assertEquals(listOf("S2", "S3", "S1"), inbox.waitingTitles())
+        assertNull(inbox.orderText, "there is no known order to name")
+    }
+
+    private fun waitingFor(n: Int, minutes: Long?) =
+        HostSessionEntry(summary = session(n, SessionStatus.INPUT_NEEDED, hoursAgo(n.toLong())), waitingSince = minutes?.let { NOW.minusSeconds(it * 60) })
+
+    @Test
+    fun `the longest waiting comes first, whatever changed last, and one with no known start comes last`() {
+        val inbox = Inbox.fromEntries(listOf(waitingFor(1, 5), waitingFor(2, null), waitingFor(3, 90)), NOW)
+
+        assertEquals(listOf("S3", "S1", "S2"), inbox.waitingTitles())
+        assertEquals("Longest waiting first", inbox.orderText)
+        assertEquals(NOW.minusSeconds(90 * 60), inbox.waiting.first().waitingSince)
+    }
+
+    @Test
+    fun `no session is said to block anything, since the host does not say`() {
+        val inbox = Inbox.fromEntries(listOf(waitingFor(1, 5), waitingFor(2, 9)), NOW)
+
+        assertEquals(listOf("Blocks: not recorded", "Blocks: not recorded"), inbox.waiting.map { AskText.blocks(it.blocks) })
     }
 
     @Test
@@ -183,6 +228,18 @@ class InboxReaderTest {
         reader.refresh(listOf(item(1, "b")))
 
         assertEquals(words("round 2"), reader.details.value["ahp-session:/i1"])
+    }
+
+    @Test
+    fun `a card can be read again though its session has not changed`() = runTest {
+        var round = 0
+        val reader = InboxReader({ words("round ${++round}") })
+        reader.refresh(listOf(item(1), item(2)))
+
+        reader.reread(item(1))
+
+        assertEquals(words("round 3"), reader.details.value["ahp-session:/i1"])
+        assertEquals(words("round 2"), reader.details.value["ahp-session:/i2"])
     }
 
     @Test

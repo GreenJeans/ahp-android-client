@@ -96,10 +96,10 @@ data class SessionListModel(
     /** Whether "Show host on sessions" was on: the rows then show [SessionRow.hostName] in every layout, condensed included. */
     val showHost: Boolean = false,
 ) {
-    /** One line for the top of the list, for example "2 need you · 1 working". Empty when nothing is happening. */
+    /** One line for the top of the list, for example "2 session gates · 1 working". Empty when nothing is happening. */
     val summary: String
         get() = listOfNotNull(
-            needsInput.takeIf { it > 0 }?.let { "$it need${if (it == 1) "s" else ""} you" },
+            needsInput.takeIf { it > 0 }?.let(NeedsYouCopy::gates),
             inProgress.takeIf { it > 0 }?.let { "$it working" },
             errors.takeIf { it > 0 }?.let { "$it error${if (it == 1) "" else "s"}" },
         ).joinToString(" · ")
@@ -107,7 +107,7 @@ data class SessionListModel(
     companion object {
         const val UNTITLED = "Untitled session"
 
-        private val TIME_BUCKET_ORDER = listOf("Needs you", "Today", "Yesterday", "Last 7 days", "Older")
+        private val TIME_BUCKET_ORDER = listOf(NeedsYouCopy.GATES, "Today", "Yesterday", "Last 7 days", "Older")
 
         /**
          * Builds the model for a single host's [sessions] with only the archive toggle and search [query], preserving the

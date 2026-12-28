@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         completionHandler([.banner, .sound, .list])
     }
 
-    // Route interactive notification actions (Approve / Deny / Reply) into IosAppContainer.
+    // Route interactive notification actions (Deny / Reply) into IosAppContainer.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
@@ -55,7 +55,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let userInfo = response.notification.request.content.userInfo
         let chatUri = userInfo[IosNotificationCategories.shared.KEY_CHAT_URI] as? String ?? ""
         let itemId = userInfo[IosNotificationCategories.shared.KEY_ITEM_ID] as? String ?? ""
-        let optionId = userInfo[IosNotificationCategories.shared.KEY_APPROVE_OPTION_ID] as? String
+        let optionId = userInfo[IosNotificationCategories.shared.KEY_DENY_OPTION_ID] as? String
         let actionId = response.actionIdentifier
         let container = IosAppContainer.companion.shared
 
@@ -68,30 +68,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         }
 
         switch actionId {
-        case IosNotificationCategories.shared.ACTION_APPROVE:
-            guard !chatUri.isEmpty, !itemId.isEmpty else {
-                completionHandler()
-                return
-            }
-            container.decideFromNotification(
-                chatUri: chatUri,
-                toolCallId: itemId,
-                approve: true,
-                optionId: optionId
-            ) { _ in
-                completionHandler()
-            }
-
         case IosNotificationCategories.shared.ACTION_DENY:
             guard !chatUri.isEmpty, !itemId.isEmpty else {
                 completionHandler()
                 return
             }
-            container.decideFromNotification(
+            container.denyFromNotification(
                 chatUri: chatUri,
                 toolCallId: itemId,
-                approve: false,
-                optionId: nil
+                optionId: optionId
             ) { _ in
                 completionHandler()
             }

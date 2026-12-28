@@ -30,17 +30,17 @@ class NeedsYouTest {
     private val host = "Studio Mac"
 
     @Test
-    fun `zero waiting is a quiet caught-up line that cannot be tapped`() {
+    fun `zero gates is a quiet line that names the host and cannot be tapped`() {
         val line = NeedsYou.line(host, ConnState.Online, seeded = true, listOf(idle(1), working(2)))!!
 
         assertEquals(0, line.waiting)
-        assertEquals(NeedsYouCopy.CAUGHT_UP, line.text)
+        assertEquals("No session gates on Studio Mac", line.text)
         assertFalse(line.tappable)
     }
 
     @Test
-    fun `an empty seeded list is caught up too`() {
-        assertEquals(NeedsYouCopy.CAUGHT_UP, NeedsYou.line(host, ConnState.Online, seeded = true, emptyList())!!.text)
+    fun `an empty seeded list has no gates either`() {
+        assertEquals("No session gates on Studio Mac", NeedsYou.line(host, ConnState.Online, seeded = true, emptyList())!!.text)
     }
 
     @Test
@@ -48,7 +48,7 @@ class NeedsYouTest {
         val line = NeedsYou.line(host, ConnState.Online, seeded = true, listOf(idle(1), waiting(2)))!!
 
         assertEquals(1, line.waiting)
-        assertEquals("1 session waiting on you on Studio Mac", line.text)
+        assertEquals("1 session gate on Studio Mac", line.text)
         assertTrue(line.tappable)
     }
 
@@ -57,7 +57,7 @@ class NeedsYouTest {
         val line = NeedsYou.line(host, ConnState.Online, seeded = true, listOf(waiting(1), waiting(2), waiting(3), idle(4)))!!
 
         assertEquals(3, line.waiting)
-        assertEquals("3 sessions waiting on you on Studio Mac", line.text)
+        assertEquals("3 session gates on Studio Mac", line.text)
         assertTrue(line.tappable)
     }
 
@@ -114,6 +114,18 @@ class NeedsYouTest {
     @Test
     fun `with no host there is no line`() {
         assertNull(NeedsYou.line(null, ConnState.Online, seeded = true, listOf(waiting(1))))
+    }
+
+    @Test
+    fun `no label that counts or heads the gates claims more than session gates`() {
+        val labels = listOf(0, 1, 2, 12).flatMap { listOf(NeedsYouCopy.gates(it), NeedsYouCopy.line(it, "h"), NeedsYouCopy.inboxButton(it)) } +
+            listOf(NeedsYouCopy.GATES, NeedsYouCopy.FILTER_CHIP, NeedsYouCopy.CLEAR_FILTER, NeedsYouCopy.FILTER_EMPTY, NeedsYouCopy.GATES_UNKNOWN)
+
+        labels.forEach { label ->
+            assertFalse(Regex("need|caught up|waiting on you", RegexOption.IGNORE_CASE).containsMatchIn(label), label)
+            assertTrue(label == "Inbox" || label.contains("session gate", ignoreCase = true), label)
+        }
+        assertEquals(listOf("Inbox", "Inbox, 1 session gate", "Inbox, 2 session gates"), (0..2).map(NeedsYouCopy::inboxButton))
     }
 
     @Test

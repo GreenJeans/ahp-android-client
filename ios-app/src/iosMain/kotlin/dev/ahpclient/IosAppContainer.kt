@@ -413,11 +413,11 @@ class IosAppContainer(
         appScope.launch { monitor.setEnabled(hostId, on) }
     }
 
-    fun decideFromNotification(chatUri: String, toolCallId: String, approve: Boolean, optionId: String?, done: (InteractResult) -> Unit) {
+    fun denyFromNotification(chatUri: String, toolCallId: String, optionId: String?, done: (InteractResult) -> Unit) {
         start()
         appScope.launch {
             val result = try {
-                controller.decideToolCall(chatUri, toolCallId, approve, optionId, background = true)
+                controller.decideToolCall(chatUri, toolCallId, approve = false, optionId, background = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
