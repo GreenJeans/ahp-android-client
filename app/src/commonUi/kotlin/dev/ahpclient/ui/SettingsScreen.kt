@@ -785,11 +785,6 @@ private fun QuickReplyRow(
                 )
             }
         }
-        val modeHint = when (mode) {
-            QuickReplyMode.AUTO -> "Suggests tappable replies automatically when a turn finishes."
-            QuickReplyMode.ON_DEMAND -> "Offers a Suggest button in the message box after a turn."
-            QuickReplyMode.OFF -> "Off: no quick-reply suggestions are shown."
-        }
         val statusSuffix = when {
             !proUnlocked -> " Requires Pro."
             mode == QuickReplyMode.OFF -> ""
@@ -798,7 +793,7 @@ private fun QuickReplyRow(
             else -> ""
         }
         Text(
-            text = modeHint + statusSuffix,
+            text = mode.description + statusSuffix,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 4.dp).testTag("quick_reply_hint"),
