@@ -17,6 +17,67 @@ class QuickRepliesTest {
         assertEquals(QuickReplyMode.AUTO, QuickReplyMode.of("UNKNOWN"))
     }
 
+    /** Every built-in chip with a fixed label, as [QuickReplies.heuristic] produces it: the label the person reads and the text it fills in. */
+    private fun builtInChips(): List<QuickReplyChip> = listOf(
+        TurnOutcome.FAILED to "",
+        TurnOutcome.STOPPED to "Partial output",
+        TurnOutcome.DONE to "Would you like me to apply this fix now?",
+        TurnOutcome.DONE to "Which database fits best here?",
+        TurnOutcome.DONE to "Everything compiled cleanly.",
+        TurnOutcome.DONE to "The tests pass.",
+    ).flatMap { (outcome, text) -> QuickReplies.heuristic(QuickReplyContext("t", null, text, outcome)).chips } +
+        QuickReplies.heuristic(QuickReplyContext("t", null, "Should I use Room or DataStore?", TurnOutcome.DONE)).chips.last()
+
+    @Test
+    fun `every built-in chip label is pinned to the message it fills in`() {
+        // A change to either side has to be made here too, with the other side in view.
+        assertEquals(
+            mapOf(
+                "Fix the error" to "Please investigate the failure and fix the error.",
+                "Explain failure" to "Why did that fail, and what are the options to resolve it?",
+                "Try another way" to "Let's try an alternative approach to work around this failure.",
+                "Continue" to "Please continue from where you left off.",
+                "Change approach…" to "Instead of that approach, let's ",
+                "Summarize progress" to "Briefly summarize what has been completed so far.",
+                "Yes, proceed" to "Yes, please go ahead and do that.",
+                "Yes, and run tests" to "Yes, please proceed and run the tests to verify.",
+                "Hold on, adjust…" to "Before doing that, let's adjust: ",
+                "Use your recommendation" to "Yes, please go ahead with your recommendation.",
+                "Recommend one" to "Which approach do you recommend and why?",
+                "Do this instead…" to "Here is what I'd like to do instead: ",
+                "Looks good, continue" to "Looks good! Please continue with the next step.",
+                "Run unit tests" to "Please run the unit tests to verify these changes.",
+                "Any untested edge cases?" to "Are there any edge cases we should add test coverage for?",
+                "Commit changes" to "Looks good. Please stage and commit these changes.",
+                "Summarize briefly" to "Give me a brief 2-sentence summary of the key changes.",
+                "Explain trade-offs" to "What are the trade-offs between those options?",
+            ),
+            builtInChips().associate { it.label to it.prompt },
+        )
+    }
+
+    @Test
+    fun `a built-in label ends in an ellipsis exactly when its message is left for the person to finish`() {
+        val wrong = builtInChips().filter { it.label.endsWith("…") != it.prompt.endsWith(" ") }
+        assertEquals(emptyList(), wrong)
+    }
+
+    @Test
+    fun `the mode descriptions say a tap fills the message box`() {
+        for (mode in listOf(QuickReplyMode.AUTO, QuickReplyMode.ON_DEMAND)) {
+            assertTrue(mode.description.contains("puts its full text in the message box, to edit or send"), mode.name)
+        }
+        assertTrue(QuickReplyMode.ON_DEMAND.description.contains("sparkle button"), "the button shows an icon, not the word Suggest")
+    }
+
+    @Test
+    fun `buildPrompt tells every provider that a label must describe its prompt`() {
+        val ctx = QuickReplyContext("t", null, "Done.", TurnOutcome.DONE)
+        for (prompt in listOf(QuickReplies.DEFAULT_SYSTEM_PROMPT, "", "Suggest short replies.", "Return {\"replies\": [...]} please.")) {
+            assertTrue(QuickReplies.buildPrompt(ctx, prompt).first.contains(QuickReplies.LABEL_MATCH_INSTRUCTION), prompt)
+        }
+    }
+
     @Test
     fun `extractContext returns null when running or waiting or empty`() {
         assertNull(QuickReplies.extractContext(null))

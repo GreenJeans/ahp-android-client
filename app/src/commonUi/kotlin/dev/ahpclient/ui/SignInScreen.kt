@@ -35,6 +35,7 @@ import dev.ahpclient.app.AppState
 import dev.ahpclient.app.GITHUB_AUTHORIZED_APPS_URL
 import dev.ahpclient.app.SafeLinks
 import dev.ahpclient.app.SignInStep
+import dev.ahpclient.app.WhatIsAHost
 import dev.ahpclient.platform.defaultLocale
 import dev.ahpclient.platform.formatShortTime
 import dev.ahpclient.platform.systemDefaultZone
@@ -80,6 +81,8 @@ fun SignInScreen(
                         if (onTryDemo != null) TryDemoWorkspace(onTryDemo)
                     }
                 }
+                // Not while a code is waiting: then the code is all there is to do.
+                if (state.step is SignInStep.Idle || state.step is SignInStep.Failed) NewToThis()
                 TextButton(
                     onClick = { showingAbout = true },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("about_button"),
@@ -91,6 +94,16 @@ fun SignInScreen(
     }
     if (showingAbout) {
         AboutSheet(onDismiss = { showingAbout = false })
+    }
+}
+
+/** What a host is and how to get one ([WhatIsAHost]); the empty host list says the same. */
+@Composable
+internal fun NewToThis(modifier: Modifier = Modifier) {
+    Column(modifier = modifier.semantics(mergeDescendants = true) {}.testTag("new_to_this"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(WhatIsAHost.TITLE, style = MaterialTheme.typography.titleSmall)
+        Text(WhatIsAHost.WHAT, style = MaterialTheme.typography.bodyMedium)
+        Text(WhatIsAHost.HOW, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

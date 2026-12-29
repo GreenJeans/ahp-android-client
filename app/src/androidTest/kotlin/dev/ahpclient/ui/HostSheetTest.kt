@@ -30,6 +30,7 @@ import dev.ahpclient.app.HostCatalog
 import dev.ahpclient.app.HostEntry
 import dev.ahpclient.app.HostList
 import dev.ahpclient.app.HostRef
+import dev.ahpclient.app.WhatIsAHost
 import dev.ahpclient.direct.DirectHost
 import dev.ahpclient.state.ConnState
 import dev.ahpclient.tunnel.TunnelInfo
@@ -463,6 +464,20 @@ class HostSheetTest {
         rule.onNodeWithTag("hosts_empty_condition_0", useUnmergedTree = true).assertTextContains("GitHub account that owns the tunnel", substring = true)
         rule.onNodeWithTag("hosts_empty_condition_1", useUnmergedTree = true).assertTextContains("Remote Tunnel Access", substring = true)
         rule.onNodeWithText("signed in as", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun anEmptyListSaysWhatAHostIsAndAListWithHostsDoesNot() {
+        catalog = HostCatalog(HostList.Empty)
+        show()
+
+        rule.onNodeWithTag("new_to_this").performScrollTo().assertIsDisplayed()
+        listOf(WhatIsAHost.TITLE, WhatIsAHost.WHAT, WhatIsAHost.HOW).forEach { rule.onNodeWithText(it).assertExists() }
+
+        catalog = everything
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("new_to_this").assertDoesNotExist()
     }
 
     @Test

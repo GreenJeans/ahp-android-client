@@ -9,6 +9,19 @@
 - **The push switch says when a push last arrived** from that host, or that none has been recorded, so a switch that is on over a dead path shows. Only the time is kept, on the phone, and it goes when the switch is turned off or the host is removed. Not recorded on iOS yet, and the switch says that.
 - Hints that pointed to "Settings › Permissions" now say "Settings › Interaction".
 
+### 0.2.6 (Android `versionCode 9`)
+- Quick replies say what they fill in: every suggestion button is named for the message it puts in the box, and Settings says a tap fills the box rather than sending. (Closed-test feedback, December 28.)
+- A short "New to this?" note on the sign-in screen and the empty host list explains what a host is.
+- Waiting cards in the inbox carry the same parts in the same order, and the needs-you counts use the sessions' own words.
+
+### Quick replies say what they fill in
+- Quick-reply buttons whose name did not match the message they put in the box are renamed: "Yes, go ahead" is "Use your recommendation", "Check edge cases" is "Any untested edge cases?", "Run tests" is "Run unit tests", "Let's adjust…" is "Do this instead…", and "Change approach…" now shows that its message is one to finish. The messages themselves are unchanged.
+- Settings says that tapping a suggestion fills the message box rather than sending, and that On demand is a sparkle button.
+- AI providers are told that each button's name must describe its own message.
+
+### What a host is
+- The sign-in screen and the empty host list have a short "New to this?" note: what a host is, that Hostline is the phone client for it, and how to get one. Nothing else on either screen changed.
+
 ### Waiting cards in the inbox
 - **Each waiting card has the same parts in the same order**: the ask in one line, where it comes from, how long it has waited, what it blocks, the request itself, and the choices. AHP does not record what a request blocks, so that line reads **"Blocks: not recorded"**; it is never left out and never guessed. Cards are ordered by longest waiting, and the list says so.
 - **Nothing is decided on text that was cut.** A request that does not fit the card has "Read to decide" in place of the buttons; tapping it shows the request whole, with the buttons under it. Requests with file changes, too many or too long choices, several at once, or more text than can be shown are decided in the session. A request this app cannot handle says "Needs the desk", and why.

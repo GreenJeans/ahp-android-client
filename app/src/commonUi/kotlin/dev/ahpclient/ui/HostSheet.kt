@@ -199,7 +199,10 @@ fun HostSheet(
                 when (val list = catalog.list) {
                     HostList.Loading -> Busy("Looking for hosts…", Modifier.padding(8.dp).testTag("hosts_loading"))
                     is HostList.Failed -> ErrorText(list.message, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("hosts_error"))
-                    HostList.Empty -> EmptyHostsNote(catalog.signedInAs, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    HostList.Empty -> {
+                        EmptyHostsNote(catalog.signedInAs, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                        NewToThis(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
                     is HostList.Loaded, HostList.NotSignedIn -> {}
                 }
                 accountProblems.forEach { account ->
