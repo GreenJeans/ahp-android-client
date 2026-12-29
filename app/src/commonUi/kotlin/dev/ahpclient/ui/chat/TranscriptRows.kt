@@ -102,8 +102,11 @@ internal fun TranscriptRow(
     /** Forks and side chats that branched from each turn of this chat (U5). */
     turnBranches: Map<String, List<TurnBranchLink>> = emptyMap(),
     onSelectChat: ((String) -> Unit)? = null,
+    /** Whether the chat shown is the host's live state, so the now-line may say "Now". */
+    current: Boolean = true,
 ) {
     when (row) {
+        is TranscriptRowModel.Now -> NowLineRow(current, modifier)
         is TranscriptRowModel.Single -> ItemRow(
             row.item, onOpenLink, modifier, row.item.key in expanded, { onToggle(row.item.key) },
             actions, onOpenSubagent, onOpenTerminal, allowHostFiles, onOpenRich, hasOlder, onLoadDraft,
@@ -691,6 +694,26 @@ private fun TurnEndRow(
             },
             onDismiss = { confirmRetry = false },
         )
+    }
+}
+
+/**
+ * The line between what is finished and the turn that is running, named between two rules. Quiet when it is only where things stood when the
+ * host was last heard from.
+ */
+@Composable
+private fun NowLineRow(current: Boolean, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val rule = if (current) colors.primary else colors.outlineVariant
+    Row(modifier = modifier.fillMaxWidth().testTag("row_now"), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(modifier = Modifier.weight(1f), color = rule)
+        Text(
+            TranscriptRowModel.nowLabel(current),
+            style = MaterialTheme.typography.labelLarge,
+            color = if (current) colors.primary else colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp).testTag("now_label"),
+        )
+        HorizontalDivider(modifier = Modifier.weight(1f), color = rule)
     }
 }
 

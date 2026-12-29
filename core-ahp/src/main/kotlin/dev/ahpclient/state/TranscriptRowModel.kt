@@ -13,6 +13,14 @@ sealed interface TranscriptRowModel {
         override val key: String get() = item.key
     }
 
+    /**
+     * The line across the chat where what is finished ends and the turn that is running begins ([Transcript.nowIndex]). There is at most
+     * one, and none while nothing runs. [turnId] is the running turn's.
+     */
+    data class Now(val turnId: String) : TranscriptRowModel {
+        override val key: String get() = NOW_KEY_PREFIX + turnId
+    }
+
     /** Two or more reasoning and tool-call items in a row. [items] holds only those two kinds, oldest first. */
     data class Steps(override val key: String, val items: List<TranscriptItem>) : TranscriptRowModel {
         private val tools: List<TranscriptItem.Tool> = items.filterIsInstance<TranscriptItem.Tool>()
@@ -76,6 +84,27 @@ sealed interface TranscriptRowModel {
     companion object {
         /** Prefix of a [Steps] key, so it can never equal the key of an item. */
         const val STEPS_KEY_PREFIX = "steps:"
+
+        /** Prefix of a [Now] key, for the same reason. */
+        const val NOW_KEY_PREFIX = "now:"
+
+        /** What the now-line says while the host is being heard from. */
+        const val NOW = "Now"
+
+        /** What it says when it is not: the line is then only where the running turn began when the host was last heard from. */
+        const val NOW_LAST_SEEN = "Running when last seen"
+
+        /** The now-line's words. [current] is whether what is shown is the host's live state, not a kept copy or one from before a dropped connection. */
+        fun nowLabel(current: Boolean): String = if (current) NOW else NOW_LAST_SEEN
+
+        /** The rows of [transcript], with the now-line at its place when a turn is running. */
+        fun from(transcript: Transcript): List<TranscriptRowModel> {
+            val at = transcript.nowIndex
+            val turnId = transcript.activeTurnId
+            if (at == null || turnId == null) return from(transcript.items)
+            // Folded apart, so no run of steps can reach across the line.
+            return from(transcript.items.subList(0, at)) + Now(turnId) + from(transcript.items.subList(at, transcript.items.size))
+        }
 
         /**
          * Folds each run of two or more reasoning and tool-call items into one [Steps] row. A run of one stays as it is: folding

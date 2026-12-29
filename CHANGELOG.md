@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Where "now" is in a chat
+- While a turn runs, a line marked **"Now"** separates it from everything already finished. Its place is the host's own: between the chat's finished turns and its running one. No clock is involved. When nothing is running there is no line, and none when the running turn is the whole chat.
+- While the host is not being heard from (offline, reconnecting, or a kept copy is shown) the line says "Running when last seen" instead.
+
 ### Quick replies say what they fill in
 - Quick-reply buttons whose name did not match the message they put in the box are renamed: "Yes, go ahead" is "Use your recommendation", "Check edge cases" is "Any untested edge cases?", "Run tests" is "Run unit tests", "Let's adjust…" is "Do this instead…", and "Change approach…" now shows that its message is one to finish. The messages themselves are unchanged.
 - Settings says that tapping a suggestion fills the message box rather than sending, and that On demand is a sparkle button.

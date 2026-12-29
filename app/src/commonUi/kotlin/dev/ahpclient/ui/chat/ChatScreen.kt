@@ -320,6 +320,7 @@ fun ChatPane(
                                 turnBranches = turnBranches,
                                 onSelectChat = onSelectChat,
                                 onViewedLatest = onViewedLatest,
+                                current = connection == ConnState.Online && !fromCache && error == null,
                             )
                         }
                         error is SubscribeRefusedException -> ErrorText(refusedChatText(error, stale = false), Modifier.padding(horizontal = 16.dp).testTag("chat_refused"))
@@ -423,6 +424,8 @@ private fun TranscriptList(
     turnBranches: Map<String, List<TurnBranchLink>> = emptyMap(),
     onSelectChat: ((String) -> Unit)? = null,
     onViewedLatest: (() -> Unit)? = null,
+    /** Whether [transcript] is the host's live state, so the now-line may say "Now". */
+    current: Boolean = true,
 ) {
     val listState = rememberSaveable(place?.chatKey, saver = LazyListState.Saver) { LazyListState() }
     val scope = rememberCoroutineScope()
@@ -435,7 +438,7 @@ private fun TranscriptList(
         heldTranscript = transcript
     }
     val shownTranscript = heldTranscript
-    val newestFirst = remember(shownTranscript.items) { TranscriptRowModel.from(shownTranscript.items).asReversed() }
+    val newestFirst = remember(shownTranscript.items, shownTranscript.nowIndex, shownTranscript.activeTurnId) { TranscriptRowModel.from(shownTranscript).asReversed() }
     val rowOffset = if (shownTranscript.running) 1 else 0
 
     // Whether the user is at the newest row. It changes only when the position moves while the rows stay the same: a row arriving
@@ -563,6 +566,7 @@ private fun TranscriptList(
                     liveTerminal = liveTerminal,
                     turnBranches = turnBranches,
                     onSelectChat = onSelectChat,
+                    current = current,
                 )
             }
             if (loadingOlder || olderError != null || shownTranscript.hasOlder) {
@@ -668,6 +672,9 @@ private fun TranscriptList(
  */
 private fun rowGap(row: TranscriptRowModel, before: TranscriptRowModel?): Dp = when {
     before == null -> 0.dp
+    row is TranscriptRowModel.Now -> 16.dp
+    // The line above it already sets the message apart.
+    row.isUser() && before is TranscriptRowModel.Now -> 10.dp
     row.isUser() -> 20.dp
     before.isUser() -> 10.dp
     else -> 8.dp
