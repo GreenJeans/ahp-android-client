@@ -95,6 +95,11 @@ data class SessionListModel(
     val availableInitiators: List<FilterFacetOption> = emptyList(),
     /** Whether "Show host on sessions" was on: the rows then show [SessionRow.hostName] in every layout, condensed included. */
     val showHost: Boolean = false,
+    /**
+     * Sessions the host(s) listed that match [query] but that the archive toggle or [filter] keeps out of [rows], in the list's order. So a
+     * find covers every listed session, and "no match" is only said when there is none. Empty without a search.
+     */
+    val foundOutsideFilter: List<SessionRow> = emptyList(),
 ) {
     /** One line for the top of the list, for example "2 session gates · 1 working". Empty when nothing is happening. */
     val summary: String
@@ -106,6 +111,9 @@ data class SessionListModel(
 
     companion object {
         const val UNTITLED = "Untitled session"
+
+        /** Heads [foundOutsideFilter] in the list. */
+        const val OUTSIDE_FILTER = "Outside your filters"
 
         private val TIME_BUCKET_ORDER = listOf(NeedsYouCopy.GATES, "Today", "Yesterday", "Last 7 days", "Older")
 
@@ -195,7 +203,7 @@ data class SessionListModel(
             // The host a row names when the toggle is off, and the one search matches whether it is on or off.
             val listedHost = { entry: HostSessionEntry -> entry.hostName?.takeIf { multiHost && !underHostHeading } }
             val searchHosts = HashMap<String, String?>()
-            val allRows = filteredEntries.map { entry ->
+            val rowOf = { entry: HostSessionEntry ->
                 searchHosts[rowKey(entry.hostId, entry.summary.resource)] = listedHost(entry)
                 row(
                     session = entry.summary,
@@ -207,19 +215,24 @@ data class SessionListModel(
                     waitingSince = entry.waitingSince,
                 )
             }
+            val allRows = filteredEntries.map(rowOf)
 
             val needle = query.trim()
-            val rows = if (needle.isEmpty()) {
-                allRows
+            val matches = { row: SessionRow ->
+                row.title.contains(needle, ignoreCase = true) ||
+                    row.subtitle?.contains(needle, ignoreCase = true) == true ||
+                    row.branch?.contains(needle, ignoreCase = true) == true ||
+                    row.workspace?.contains(needle, ignoreCase = true) == true ||
+                    searchHosts[row.key]?.contains(needle, ignoreCase = true) == true ||
+                    row.subChats.any { it.title.contains(needle, ignoreCase = true) }
+            }
+            val rows = if (needle.isEmpty()) allRows else allRows.filter(matches)
+            val foundOutside = if (needle.isEmpty()) {
+                emptyList()
             } else {
-                allRows.filter { row ->
-                    row.title.contains(needle, ignoreCase = true) ||
-                        row.subtitle?.contains(needle, ignoreCase = true) == true ||
-                        row.branch?.contains(needle, ignoreCase = true) == true ||
-                        row.workspace?.contains(needle, ignoreCase = true) == true ||
-                        searchHosts[row.key]?.contains(needle, ignoreCase = true) == true ||
-                        row.subChats.any { it.title.contains(needle, ignoreCase = true) }
-                }
+                val listed = filteredEntries.mapTo(HashSet()) { rowKey(it.hostId, it.summary.resource) }
+                val everything = if (filter.ordering == SessionOrdering.CREATED) SessionCatalog.sortedEntries(entries, SessionOrdering.CREATED) else entries
+                everything.filter { rowKey(it.hostId, it.summary.resource) !in listed }.map(rowOf).filter(matches)
             }
 
             val groups = groupRows(rows, filteredEntries.associate { rowKey(it.hostId, it.summary.resource) to it }, filter, now, zone)
@@ -241,6 +254,7 @@ data class SessionListModel(
                 availableWorkspaces = workspaces,
                 availableInitiators = initiators,
                 showHost = showHost,
+                foundOutsideFilter = foundOutside,
             )
         }
 

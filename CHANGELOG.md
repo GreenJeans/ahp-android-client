@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Search covers every session
+- Searching the sessions list also finds sessions that the filters or the Archived toggle keep out of it (older than the recent window, started elsewhere, archived, on another chosen facet). They are listed under **"Outside your filters"**, below the matches in the list, and the filters stay as they are. "No sessions match" is now said only when no listed session does.
+
 ### Where "now" is in a chat
 - While a turn runs, a line marked **"Now"** separates it from everything already finished. Its place is the host's own: between the chat's finished turns and its running one. No clock is involved. When nothing is running there is no line, and none when the running turn is the whole chat.
 - While the host is not being heard from (offline, reconnecting, or a kept copy is shown) the line says "Running when last seen" instead.

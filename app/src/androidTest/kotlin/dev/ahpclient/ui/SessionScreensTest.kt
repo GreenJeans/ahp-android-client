@@ -52,6 +52,7 @@ import dev.ahpclient.tunnel.TunnelInfo
 import dev.ahpclient.ui.theme.AhpTheme
 import com.microsoft.agenthostprotocol.Ahp
 import com.microsoft.agenthostprotocol.generated.SessionState
+import com.microsoft.agenthostprotocol.generated.SessionStatus
 import com.microsoft.agenthostprotocol.generated.SessionSummary
 import com.microsoft.agenthostprotocol.generated.AnnotationsState
 import com.microsoft.agenthostprotocol.generated.CanvasState
@@ -462,6 +463,16 @@ class SessionScreensTest {
         rule.onNodeWithTag("search_clear").assertContentDescriptionEquals("Clear search").assertTouchTargetAtLeast(48.dp).performClick()
         rule.onAllNodesWithTag("session_row").assertCountEquals(3)
         rule.onNodeWithTag("search_clear").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSearchFindsAnArchivedSessionApartFromTheList() {
+        val archived = all.first().copy(resource = "ahp-session:/archived-find", title = "Needle", status = SessionStatus.IDLE or SessionStatus.IS_READ or SessionStatus.IS_ARCHIVED)
+        showSessions(sessions = all + archived, initialQuery = "needle")
+
+        rule.onNodeWithTag("outside_filter_header").assertIsDisplayed()
+        rule.onAllNodesWithTag("session_row").assertCountEquals(1)
+        rule.onNodeWithTag("empty_list").assertDoesNotExist()
     }
 
     @Test
