@@ -80,6 +80,9 @@ import dev.ahpclient.state.ModelChoice
 import dev.ahpclient.state.ModelOptions
 import dev.ahpclient.state.NewSessionSetup
 import dev.ahpclient.state.RecentFolders
+import dev.ahpclient.state.RecentSetup
+import dev.ahpclient.state.RecentSetups
+import dev.ahpclient.state.RelativeTime
 import dev.ahpclient.state.SessionConfigForm
 import dev.ahpclient.state.displayPath
 import dev.ahpclient.ui.chat.AGENT_LABEL_MAX
@@ -118,11 +121,12 @@ private class StartTarget(
     val settingCompletions: SettingCompletions,
     val models: (provider: String) -> List<dev.ahpclient.state.ModelOption>,
     val customAgents: List<dev.ahpclient.state.AgentChoice>,
+    val recents: List<RecentSetup>?,
 )
 
 private fun ManageActionsUi.targets(): List<StartTarget> =
-    hosts.map { StartTarget(it.hostId, it.hostName, it.agents, it.folders, it.newSession, it.sessionSettings, it.settingCompletions, it.models, it.customAgents) }
-        .ifEmpty { listOf(StartTarget(null, null, agents, folders, newSession, sessionSettings, settingCompletions, models, customAgents)) }
+    hosts.map { StartTarget(it.hostId, it.hostName, it.agents, it.folders, it.newSession, it.sessionSettings, it.settingCompletions, it.models, it.customAgents, it.recents) }
+        .ifEmpty { listOf(StartTarget(null, null, agents, folders, newSession, sessionSettings, settingCompletions, models, customAgents, recents)) }
 
 /** Which picker is open over the page: a sheet for a setup chip, or a dialog for the message box's chips. */
 private object Pickers {
@@ -159,6 +163,9 @@ private val PicksSaver: Saver<Map<String, ConfigPick>, Any> = listSaver<Map<Stri
  * the device check, which names the folder and the settings chosen) and hands the message to the session's chat, so nothing is left
  * half started. Nothing the host did not offer can be picked, and the host is asked again for its settings after each choice, because
  * its answer can change. The host's words are plain text.
+ *
+ * Under the chips, the setups used most recently on the connected hosts: picking one fills in the host, agent and folder chips and
+ * starts nothing.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -200,6 +207,22 @@ fun NewSessionScreen(
         picks = emptyMap()
         form = null
         settingsNote = null
+    }
+
+    /** Sets the chips to a recent setup, dropping what the pickers drop when the host, agent or folder changes. */
+    fun useRecent(on: StartTarget, setup: RecentSetup) {
+        val otherHost = on.hostId != target.hostId
+        val otherAgent = setup.provider != provider
+        if (!otherHost && !otherAgent && setup.folder == folder) return
+        hostId = on.hostId
+        provider = setup.provider
+        folder = setup.folder
+        if (otherHost || otherAgent) modelPick = null
+        if (otherHost) {
+            agentUri = null
+            notice = null
+        }
+        resetAfterWhere()
     }
 
     // Asked again whenever the host, agent, folder or a choice changes: the host's list of settings can depend on all of them.
@@ -322,6 +345,7 @@ fun NewSessionScreen(
                     StatusLine("$omitted more setting${if (omitted == 1) "" else "s"} this app cannot show; the host keeps its own.", "settings_omitted")
                 }
                 notice?.let { StatusLine(it, "new_session_notice", error = true) }
+                RecentSetupsCard(targets, isChosen = { on, setup -> on.hostId == target.hostId && setup.provider == provider && setup.folder == folder }, onPick = ::useRecent)
                 Spacer(Modifier.heightIn(min = 8.dp))
             }
             StartComposer(
@@ -407,6 +431,42 @@ fun NewSessionScreen(
                 PickerSheet(field.title, "setting_sheet_${field.id}", onDismiss = { picker = null }) {
                     SettingChoices(field, picks, target, provider, folder, closeOnPick = { picker = null }) { id, pick -> picks = picks + (id to pick) }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * The setups used most recently, from the session lists the app already holds. The host is named when there is more than one. With none
+ * it says so, and until a host has sent its list it says that instead of calling the list empty.
+ */
+@Composable
+private fun RecentSetupsCard(targets: List<StartTarget>, isChosen: (StartTarget, RecentSetup) -> Boolean, onPick: (StartTarget, RecentSetup) -> Unit) {
+    val recents = remember(targets) { RecentSetups.across(targets.map { it.hostId to it.recents.orEmpty() }) }
+    val now by rememberNow()
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(Design.OuterRadius), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(12.dp).testTag("new_session_recents")) {
+            Text("Recent", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+            if (recents.isNotEmpty()) {
+                Text("Picking one fills in the choices above.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            recents.forEachIndexed { index, (hostId, setup) ->
+                val on = targets.first { it.hostId == hostId }
+                val agent = on.agents.firstOrNull { it.provider == setup.provider }?.name.orEmpty().ifBlank { setup.provider }
+                val details = listOfNotNull(
+                    agent.take(MAX_SHOWN),
+                    on.name?.takeIf { targets.size > 1 }?.take(MAX_SHOWN),
+                    RelativeTime.format(setup.usedAt, now).ifEmpty { null },
+                ).joinToString(" · ")
+                ChoiceRow(displayPath(setup.folder).take(MAX_SHOWN), isChosen(on, setup), "recent_$index", details) { onPick(on, setup) }
+            }
+            val note = when {
+                targets.any { it.recents == null } -> "Still waiting for a connected host's session list."
+                recents.isEmpty() -> "Nothing recent yet. Agents and folders used in a connected host's sessions show here."
+                else -> null
+            }
+            note?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp).testTag("recents_note"))
             }
         }
     }

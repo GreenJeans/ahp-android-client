@@ -29,6 +29,7 @@ import dev.ahpclient.state.ConfigOption
 import dev.ahpclient.state.ConfigPick
 import dev.ahpclient.state.ManageResult
 import dev.ahpclient.state.ModelOption
+import dev.ahpclient.state.RecentSetup
 import dev.ahpclient.state.SessionConfigForm
 import dev.ahpclient.ui.theme.AhpTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -71,6 +72,7 @@ class NewSessionScreenTest {
         models: List<ModelOption> = emptyList(),
         customAgents: List<AgentChoice> = emptyList(),
         hosts: List<HostManageTarget> = emptyList(),
+        recents: List<RecentSetup>? = emptyList(),
     ) = ManageActionsUi(
         agents = agents,
         folders = folders,
@@ -89,6 +91,7 @@ class NewSessionScreenTest {
         models = { models },
         customAgents = customAgents,
         hosts = hosts,
+        recents = recents,
     )
 
     private fun show(calls: Calls, manage: ManageActionsUi = actions(calls)) {
@@ -579,6 +582,84 @@ class NewSessionScreenTest {
         start()
         rule.waitUntil(5_000) { calls.sessions.isNotEmpty() }
         assertEquals(listOf<Pair<String, String?>>("copilotcli" to "file:///work/f12"), calls.sessions)
+    }
+
+    // ---- recents ----------------------------------------------------------------------------------------------------
+
+    private val claudeInB = RecentSetup("claude", "file:///work/b", "2026-10-22T10:00:00.000Z")
+    private val copilotInA = RecentSetup("copilotcli", "file:///work/a", "2026-10-21T10:00:00.000Z")
+
+    @Test
+    fun aRecentSetupFillsInTheChipsAndStartsNothingUntilSent() {
+        val calls = Calls()
+        show(calls, actions(calls, recents = listOf(claudeInB, copilotInA)))
+
+        rule.onNodeWithTag("recent_1").performScrollTo().assertIsSelected()
+        rule.onNodeWithTag("recent_0").performScrollTo().assertIsNotSelected().assertHeightIsAtLeast(48.dp).assertTextContains("Claude", substring = true).performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("recent_0").assertIsSelected()
+        rule.onNodeWithTag("pick_harness").assertContentDescriptionContains("Agent harness: Claude")
+        assertTrue(calls.sessions.isEmpty())
+        type("Go")
+        start()
+        rule.waitUntil(5_000) { calls.sessions.isNotEmpty() }
+        assertEquals(listOf<Pair<String, String?>>("claude" to "file:///work/b"), calls.sessions)
+    }
+
+    @Test
+    fun aRecentSetupDropsTheChoicesMadeForAnotherAgentOrFolder() {
+        val calls = Calls().apply { hostOffers() }
+        show(calls, actions(calls, recents = listOf(claudeInB)))
+        openSetting("thinking")
+        rule.onNodeWithTag("setting_thinking_1").performClick()
+        rule.waitUntil(5_000) { calls.asked.size >= 2 }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("recent_0").performScrollTo().performClick()
+        rule.waitUntil(5_000) { calls.asked.last().first == "claude" }
+
+        assertEquals(Triple("claude", "file:///work/b", emptyMap<String, ConfigPick>()), calls.asked.last())
+    }
+
+    @Test
+    fun aRecentSetupOnAnotherHostNamesItAndStartsThere() {
+        val calls = Calls()
+        val host2 = mutableListOf<Pair<String, String?>>()
+        val hosts = listOf(
+            HostManageTarget("h1", "laptop-box", listOf(AgentOption("copilotcli", "Copilot")), listOf("file:///work/a"), newSession = { _, _, _ -> ManageResult.NotAllowed }, recents = listOf(copilotInA)),
+            HostManageTarget("h2", "workstation-box", listOf(AgentOption("claude", "Claude")), listOf("file:///work/b"), newSession = { p, f, _ -> host2 += p to f; ManageResult.Done("ahp-session:/h2") }, recents = listOf(claudeInB)),
+        )
+        show(calls, actions(calls, hosts = hosts))
+
+        rule.onNodeWithTag("recent_1").performScrollTo().assertTextContains("laptop-box", substring = true)
+        rule.onNodeWithTag("recent_0").performScrollTo().assertTextContains("workstation-box", substring = true).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("pick_host").assertContentDescriptionContains("Host: workstation-box")
+        type("Go")
+        start()
+
+        rule.waitUntil(5_000) { calls.started.isNotEmpty() }
+        assertEquals(listOf<Pair<String, String?>>("claude" to "file:///work/b"), host2)
+        assertEquals("h2", calls.started.single().hostId)
+    }
+
+    @Test
+    fun withNoRecentsItSaysSoAndListsNone() {
+        val calls = Calls()
+        show(calls)
+
+        rule.onNodeWithTag("recents_note").performScrollTo().assertTextContains("Nothing recent yet", substring = true)
+        assertEquals(0, count("recent_0"))
+    }
+
+    @Test
+    fun beforeTheHostSendsItsListItSaysItIsWaitingRatherThanEmpty() {
+        val calls = Calls()
+        show(calls, actions(calls, recents = null))
+
+        rule.onNodeWithTag("recents_note").performScrollTo().assertTextContains("Still waiting", substring = true)
+        assertEquals(0, count("recent_0"))
     }
 
     // ---- the message box --------------------------------------------------------------------------------------------

@@ -233,7 +233,7 @@ private fun Shell(
             AskText.offline(hostConn, hostStale)?.let { offlineHosts[ch.host.id] = it }
             if (hostCanManage && !hostStale) {
                 val hostManager = remember(controller, ch.session) { controller.managerFor(ch.session) }
-                val target = remember(hostManager, ch.host.id, ch.host.name, hostRoot, hostSessions, hostMissingFolders) {
+                val target = remember(hostManager, ch.host.id, ch.host.name, hostRoot, hostSessions, hostMissingFolders, hostSeeded) {
                     HostManageTarget(
                         hostId = ch.host.id,
                         hostName = ch.host.name,
@@ -244,6 +244,7 @@ private fun Shell(
                         settingCompletions = hostManager::settingCompletions,
                         models = { provider -> ModelOptions.forProvider(hostRoot?.agents.orEmpty(), provider) },
                         customAgents = CustomAgents.of(null, hostRoot),
+                        recents = if (hostSeeded) hostManager.offeredRecents() else null,
                     )
                 }
                 rawManageTargets += target
@@ -276,7 +277,7 @@ private fun Shell(
     val inbox = remember(multiHostEntries, now) { Inbox.fromEntries(multiHostEntries, now) }
     // Nothing to look after sessions with unless the connection is on the manage tier: no controls, not disabled ones. Nor from a stale list.
     val manageActions = if (canManage && !stale) {
-        remember(controller.manager, rootState, listed, orderedManageTargets, addFolderRefusal, removeFolderRefusal, missingFolders) {
+        remember(controller.manager, rootState, listed, orderedManageTargets, addFolderRefusal, removeFolderRefusal, missingFolders, sessionsSeeded) {
             ManageActionsUi(
                 agents = controller.manager.offeredAgents().map { AgentOption(it.provider, it.displayName) },
                 folders = controller.manager.offeredFolders(),
@@ -291,6 +292,7 @@ private fun Shell(
                 disposeSession = controller.manager::disposeSession,
                 disposeChat = controller.manager::disposeChat,
                 hosts = orderedManageTargets,
+                recents = if (sessionsSeeded) controller.manager.offeredRecents() else null,
                 setTitle = controller.manager::setTitle,
                 setChatRead = controller.manager::setChatRead,
                 setChatArchived = controller.manager::setChatArchived,

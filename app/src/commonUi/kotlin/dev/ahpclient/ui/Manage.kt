@@ -49,6 +49,7 @@ import dev.ahpclient.state.ManageMessages
 import dev.ahpclient.state.ManageResult
 import dev.ahpclient.state.McpServerControlAction
 import dev.ahpclient.state.ModelOption
+import dev.ahpclient.state.RecentSetup
 import dev.ahpclient.state.SessionDetail
 import dev.ahpclient.state.SessionManager
 import dev.ahpclient.state.SessionPhase
@@ -72,6 +73,8 @@ class HostManageTarget(
     val models: (provider: String) -> List<ModelOption> = { emptyList() },
     /** The custom agents the host offers before a session exists (its own customizations), for the first message. */
     val customAgents: List<AgentChoice> = emptyList(),
+    /** The agent and folder pairs the host's sessions used most recently; null until the host has sent its own session list. */
+    val recents: List<RecentSetup>? = emptyList(),
 )
 
 /** Asks the host for values matching a query for one setting of a new session: agent, folder, choices so far, setting id, query. */
@@ -103,6 +106,8 @@ class ManageActionsUi(
     val customAgents: List<AgentChoice> = emptyList(),
     /** Connected hosts that can start a new session; when more than one is present, the new-session page offers a host picker. */
     val hosts: List<HostManageTarget> = emptyList(),
+    /** The agent and folder pairs the host's sessions used most recently; null until the host has sent its own session list. */
+    val recents: List<RecentSetup>? = emptyList(),
     val setTitle: suspend (sessionUri: String, title: String) -> ManageResult = { _, _ -> ManageResult.NotAllowed },
     val setChatRead: suspend (sessionUri: String, chatUri: String, read: Boolean) -> ManageResult = { _, _, _ -> ManageResult.NotAllowed },
     val setChatArchived: suspend (sessionUri: String, chatUri: String, archived: Boolean) -> ManageResult = { _, _, _ -> ManageResult.NotAllowed },

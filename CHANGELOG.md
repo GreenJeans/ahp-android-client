@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Recent setups on the New session page
+- Under the choices, New session lists the agent and folder pairs used most recently on the connected hosts, naming the host when there is more than one. Picking one fills in the choices above; it starts nothing. They come from the session lists the app already has, so nothing more is asked of a host, and with none the page says so. The rest of the page is unchanged.
+
 ### Quick replies say what they fill in
 - Quick-reply buttons whose name did not match the message they put in the box are renamed: "Yes, go ahead" is "Use your recommendation", "Check edge cases" is "Any untested edge cases?", "Run tests" is "Run unit tests", "Let's adjust…" is "Do this instead…", and "Change approach…" now shows that its message is one to finish. The messages themselves are unchanged.
 - Settings says that tapping a suggestion fills the message box rather than sending, and that On demand is a sparkle button.
