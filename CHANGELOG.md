@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Settings grouped by task; notification switches on the host
+- Settings is now five groups: **Notifications, Accounts, Appearance, Interaction, About, legal and Pro**. Each setting is in one place only.
+- **"Notifications from this host", "Monitor in background" and "Alert when any session finishes" moved to the host**: they are on each connected host's card in the Hosts sheet, and no longer in Settings. Settings → Notifications lists the hosts with what each is set to, and leads there.
+- **Monitoring and finished alerts are now each host's own choice.** They were one switch for the whole app. What you had on stays on for every host until you turn a host off; on a new install every host starts off. Stop on the monitoring notification turns off the host it names. With several hosts connected only the one shown is monitored, as before, and the switch on the others now says so.
+- **The push switch says when a push last arrived** from that host, or that none has been recorded, so a switch that is on over a dead path shows. Only the time is kept, on the phone, and it goes when the switch is turned off or the host is removed. Not recorded on iOS yet, and the switch says that.
+- Hints that pointed to "Settings › Permissions" now say "Settings › Interaction".
+
 ### 0.2.6 (Android `versionCode 9`)
 - Quick replies say what they fill in: every suggestion button is named for the message it puts in the box, and Settings says a tap fills the box rather than sending. (Closed-test feedback, December 28.)
 - A short "New to this?" note on the sign-in screen and the empty host list explains what a host is.

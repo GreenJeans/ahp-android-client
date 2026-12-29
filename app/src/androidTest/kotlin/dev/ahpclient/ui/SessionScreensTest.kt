@@ -122,21 +122,7 @@ class SessionScreensTest {
         }
     }
 
-    private fun showSettings(
-        monitorEnabled: Boolean = false,
-        notificationsAllowed: Boolean = true,
-        onMonitorChange: (Boolean) -> Unit = {},
-        onBack: () -> Unit = {},
-        finishedAll: Boolean = false,
-        onFinishedAll: (Boolean) -> Unit = {},
-    ) = rule.setContent {
-        AhpTheme {
-            SettingsScreen(
-                onBack, monitorEnabled = monitorEnabled, notificationsAllowed = notificationsAllowed, onMonitorChange = onMonitorChange,
-                finishedAll = finishedAll, onFinishedAll = onFinishedAll,
-            )
-        }
-    }
+    private fun showSettings(onBack: () -> Unit = {}) = rule.setContent { AhpTheme { SettingsScreen(onBack) } }
 
     private val mainChatUri = "ahp-chat://default/x"
     private val sideChatUri = "ahp-chat://default/y"
@@ -511,43 +497,6 @@ class SessionScreensTest {
     }
 
     @Test
-    fun theFinishedAlertSwitchIsOffByDefaultAndTurnsOnWithAFullWidthTouchTarget() {
-        val changes = mutableListOf<Boolean>()
-        showSettings(monitorEnabled = true, onFinishedAll = { changes += it })
-
-        rule.onNodeWithTag("finished_all_toggle").performScrollTo().assertIsOff().assertTouchTargetAtLeast(48.dp).performClick()
-
-        assertEquals(listOf(true), changes)
-        rule.onNodeWithTag("finished_all_hint").assertTextContains("Off", substring = true)
-    }
-
-    @Test
-    fun anOnFinishedAlertTurnsOffAndSaysWhatItDoes() {
-        val changes = mutableListOf<Boolean>()
-        showSettings(monitorEnabled = true, finishedAll = true, onFinishedAll = { changes += it })
-
-        rule.onNodeWithTag("finished_all_toggle").performScrollTo().assertIsOn().performClick()
-
-        assertEquals(listOf(false), changes)
-        rule.onNodeWithTag("finished_all_hint").assertTextContains("told when a session stops", substring = true)
-    }
-
-    @Test
-    fun theFinishedAlertSaysItNeedsMonitoringWhenThatIsOff() {
-        showSettings(monitorEnabled = false, finishedAll = true)
-
-        rule.onNodeWithTag("finished_all_hint").performScrollTo().assertTextContains("needs Monitor in background", substring = true)
-    }
-
-    @Test
-    fun theFinishedAlertSwitchSitsWithTheMonitorSwitch() {
-        showSettings()
-
-        rule.onNodeWithTag("finished_all_toggle").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithTag("monitor_toggle").performScrollTo().assertIsDisplayed()
-    }
-
-    @Test
     fun aSessionChosenForAlertsHasABellInTheListAndSaysSo() {
         showSessions(watched = setOf("ahp-session:/k"))
 
@@ -610,7 +559,6 @@ class SessionScreensTest {
         showSettings(onBack = { back++ })
 
         rule.onNodeWithTag("settings_title").assertTextEquals("Settings")
-        rule.onNodeWithTag("monitor_toggle").assertIsDisplayed()
         // The screen scrolls; on a small phone the permissions are below the first screenful.
         rule.onNodeWithTag("interaction_toggle").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("management_toggle").performScrollTo().assertIsDisplayed()
@@ -618,35 +566,6 @@ class SessionScreensTest {
         rule.onNodeWithTag("back").assertContentDescriptionEquals("Back").assertTouchTargetAtLeast(48.dp).performClick()
 
         assertEquals(1, back)
-    }
-
-    @Test
-    fun theMonitorSwitchIsOffByDefaultAndTurnsOnWithAFullWidthTouchTarget() {
-        val changes = mutableListOf<Boolean>()
-        showSettings(onMonitorChange = { changes += it })
-
-        rule.onNodeWithTag("monitor_toggle").assertIsOff().assertTouchTargetAtLeast(48.dp).performClick()
-
-        assertEquals(listOf(true), changes)
-        rule.onNodeWithTag("monitor_hint").assertTextContains("Off", substring = true)
-    }
-
-    @Test
-    fun anEnabledMonitorTurnsOffAndSaysWhatItDoes() {
-        val changes = mutableListOf<Boolean>()
-        showSettings(monitorEnabled = true, onMonitorChange = { changes += it })
-
-        rule.onNodeWithTag("monitor_toggle").assertIsOn().performClick()
-
-        assertEquals(listOf(false), changes)
-        rule.onNodeWithTag("monitor_hint").assertTextContains("notifies you when a session needs you", substring = true)
-    }
-
-    @Test
-    fun blockedNotificationsAreStatedSoTheUserKnowsTheyWillNotBeTold() {
-        showSettings(monitorEnabled = true, notificationsAllowed = false)
-
-        rule.onNodeWithTag("monitor_hint").assertTextContains("notifications are blocked", substring = true)
     }
 
     @Test

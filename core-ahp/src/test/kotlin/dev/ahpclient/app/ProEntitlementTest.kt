@@ -11,7 +11,8 @@ import dev.ahpclient.security.FakeStore
 import dev.ahpclient.security.TokenVault
 import dev.ahpclient.state.ConnState
 import dev.ahpclient.state.FinishedSession
-import dev.ahpclient.state.FinishedWatch
+import dev.ahpclient.state.FinishedChoices
+import dev.ahpclient.state.HostChoices
 import dev.ahpclient.state.HostConnector
 import dev.ahpclient.state.HostScript
 import dev.ahpclient.state.HostSession
@@ -56,13 +57,19 @@ private class FakeEntitlementSettings(saved: Boolean = false) : EntitlementSetti
     }
 }
 
-private class StubMonitorSettings(initial: Boolean = false) : MonitorSettings {
-    val flow = MutableStateFlow(initial)
-    override val enabled: Flow<Boolean> = flow
+private class StubMonitorSettings : MonitorSettings {
+    val flow = MutableStateFlow(HostChoices())
+    override val choices: Flow<HostChoices> = flow
 
-    override suspend fun setEnabled(on: Boolean) {
-        flow.value = on
+    override suspend fun setEnabled(hostId: String, on: Boolean) {
+        flow.value = flow.value.copy(byHost = flow.value.byHost + (hostId to on))
     }
+
+    override suspend fun clear() {
+        flow.value = HostChoices()
+    }
+
+    override suspend fun forget(hostId: String) {}
 }
 
 private class StubMonitorService : MonitorService {
@@ -85,12 +92,14 @@ private class StubInputSink : InputNeededSink {
 }
 
 private class StubWatchSettings : FinishedWatchSettings {
-    val flow = MutableStateFlow(FinishedWatch())
-    override val watch: Flow<FinishedWatch> = flow
+    val flow = MutableStateFlow(FinishedChoices())
+    override val watch: Flow<FinishedChoices> = flow
 
-    override suspend fun setAll(on: Boolean) {
-        flow.value = flow.value.copy(all = on)
+    override suspend fun setAll(hostId: String, on: Boolean) {
+        flow.value = flow.value.copy(all = HostChoices(byHost = mapOf(hostId to on)))
     }
+
+    override suspend fun forget(hostId: String) {}
 
     override suspend fun setSession(resource: String, on: Boolean) {
         flow.value = flow.value.copy(sessions = if (on) flow.value.sessions + resource else flow.value.sessions - resource)
@@ -202,7 +211,7 @@ class ProEntitlementTest {
     @Test
     fun `monitor coordinator refuses to enable while locked and stops service when entitlement is revoked`() = runTest {
         val entitled = MutableStateFlow(false)
-        val settings = StubMonitorSettings(initial = false)
+        val settings = StubMonitorSettings()
         val service = StubMonitorService()
         val watch = StubWatchSettings()
         val session = HostSession(ScriptedConnector(HostScript()), backgroundScope, clientInfo)
@@ -222,25 +231,25 @@ class ProEntitlementTest {
         coordinator.start()
         runCurrent()
 
-        coordinator.setEnabled(true)
-        coordinator.setWatchAll(true)
+        coordinator.setEnabled(hostA.id, true)
+        coordinator.setWatchAll(hostA.id, true)
         coordinator.setWatched("ahp-session:/1", true)
-        assertFalse(settings.flow.value)
-        assertFalse(watch.flow.value.all)
+        assertFalse(settings.flow.value.any)
+        assertFalse(watch.flow.value.all.any)
         assertTrue(watch.flow.value.sessions.isEmpty())
         assertNull(coordinator.status.value)
         assertEquals(0, service.starts)
 
         entitled.value = true
-        coordinator.setEnabled(true)
+        coordinator.setEnabled(hostA.id, true)
         runCurrent()
-        assertTrue(coordinator.enabled.first())
+        assertTrue(coordinator.choices.first().isOn(hostA.id))
         assertEquals(1, service.starts)
 
         // Revoking Pro entitlement stops the active foreground monitor immediately.
         entitled.value = false
         runCurrent()
-        assertFalse(coordinator.enabled.first())
+        assertFalse(coordinator.choices.first().isOn(hostA.id))
         assertNull(coordinator.status.value)
         assertTrue(service.stops >= 1)
         session.stop()

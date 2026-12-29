@@ -1,9 +1,11 @@
 package dev.ahpclient.app
 
+import dev.ahpclient.platform.IOException
 import dev.ahpclient.state.ConnState
+import dev.ahpclient.state.FinishedChoices
 import dev.ahpclient.state.FinishedNotifier
 import dev.ahpclient.state.FinishedSession
-import dev.ahpclient.state.FinishedWatch
+import dev.ahpclient.state.HostChoices
 import dev.ahpclient.state.InputNeeded
 import dev.ahpclient.state.InputNeededNotifier
 import dev.ahpclient.state.MonitorStatus
@@ -18,13 +20,35 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-/** The one saved choice: keep watching in the background, or only while the app is open. */
+/** The saved choice of each host: keep watching it in the background, or only while the app is open. */
 interface MonitorSettings {
-    val enabled: Flow<Boolean>
+    val choices: Flow<HostChoices>
 
-    suspend fun setEnabled(on: Boolean)
+    suspend fun setEnabled(hostId: String, on: Boolean)
+
+    /** Off for every host, whatever was chosen or carried over. */
+    suspend fun clear()
+
+    /** Drops what was chosen for a host that is gone for good. */
+    suspend fun forget(hostId: String)
+}
+
+/**
+ * Whether monitoring is on for the host the app was last on: the one a restarted process may connect to by itself, and the one the
+ * "monitoring stopped" check is about. False when there is none, or when it cannot be read.
+ */
+suspend fun MonitorSettings.isOnForLast(lastHost: LastHostStore): Boolean {
+    val id = lastHost.idOrNull() ?: return false
+    return choices.first().isOn(id)
+}
+
+private suspend fun LastHostStore.idOrNull(): String? = try {
+    get()
+} catch (_: IOException) {
+    null
 }
 
 /** Starts and stops whatever keeps the process alive in the background (on Android, a foreground service). */
@@ -51,11 +75,15 @@ interface InputNeededSink {
 
 /** Which sessions to tell the user about when they finish, kept between runs. */
 interface FinishedWatchSettings {
-    val watch: Flow<FinishedWatch>
+    val watch: Flow<FinishedChoices>
 
-    suspend fun setAll(on: Boolean)
+    /** Every session of [hostId], or only the ones picked. */
+    suspend fun setAll(hostId: String, on: Boolean)
 
     suspend fun setSession(resource: String, on: Boolean)
+
+    /** Drops what was chosen for a host that is gone for good. */
+    suspend fun forget(hostId: String)
 }
 
 /** Where "a session finished" goes: a notification on the phone, taken away again if the session starts working. */
@@ -84,8 +112,8 @@ class FinishedAlerts(
 )
 
 /**
- * Decides when background monitoring runs and feeds it. Monitoring is on exactly while the user has turned it on,
- * is [entitled] to Pro background monitoring, and is connected to a host: signing out, leaving the host, losing Pro
+ * Decides when background monitoring runs and feeds it. Monitoring is on exactly while the user has turned it on for the
+ * host that is shown and is [entitled] to Pro background monitoring: signing out, leaving the host, losing Pro
  * entitlement or turning it off stops it, with nothing left running. While it runs, [status] is the persistent
  * notification's text and sessions that start waiting on the user go to [sink]. With [finished] set, sessions the
  * user chose to watch (or all of them) also go to its sink when they stop working. When the service cannot be
@@ -103,6 +131,8 @@ class MonitorCoordinator(
     private val problems: MonitorProblemSink? = null,
     /** Whether the user's Pro entitlement allows background monitoring and notifications. */
     private val entitled: StateFlow<Boolean> = MutableStateFlow(true),
+    /** The host the app was last on, for a Stop that comes when none is connected (from a notification left by an earlier process). */
+    private val lastHost: LastHostStore? = null,
 ) {
     private val _status = MutableStateFlow<MonitorStatus?>(null)
     private val startFailed = MutableStateFlow(false)
@@ -110,19 +140,29 @@ class MonitorCoordinator(
     /** Null when monitoring is off. */
     val status: StateFlow<MonitorStatus?> = _status.asStateFlow()
 
-    val enabled: Flow<Boolean> get() = combine(settings.enabled, entitled) { on, allowed -> on && allowed }
+    /** The hosts monitoring is on for; none without Pro. */
+    val choices: Flow<HostChoices> get() = combine(settings.choices, entitled) { chosen, allowed -> if (allowed) chosen else HostChoices() }
 
-    suspend fun setEnabled(on: Boolean) {
+    suspend fun setEnabled(hostId: String, on: Boolean) {
         if (on && !entitled.value) return
-        settings.setEnabled(on)
+        settings.setEnabled(hostId, on)
+    }
+
+    /**
+     * Ends the monitoring that is running, as its notification's Stop does: off for the host shown, or with none connected for the one last
+     * used. Other hosts keep their choice. When neither is known it goes off everywhere, since a Stop must stop.
+     */
+    suspend fun stop() {
+        val hostId = (state.value as? AppState.Connected)?.host?.id ?: lastHost?.idOrNull()
+        if (hostId != null) settings.setEnabled(hostId, false) else settings.clear()
     }
 
     /** The sessions the user wants a "finished" alert for. Kept whether or not monitoring is on; the alerts need it on. */
-    val finishedWatch: Flow<FinishedWatch> get() = finished?.settings?.watch ?: flowOf(FinishedWatch())
+    val finishedWatch: Flow<FinishedChoices> get() = finished?.settings?.watch ?: flowOf(FinishedChoices())
 
-    suspend fun setWatchAll(on: Boolean) {
+    suspend fun setWatchAll(hostId: String, on: Boolean) {
         if (on && !entitled.value) return
-        finished?.settings?.setAll(on)
+        finished?.settings?.setAll(hostId, on)
     }
 
     suspend fun setWatched(resource: String, on: Boolean) {
@@ -149,7 +189,7 @@ class MonitorCoordinator(
         // A warning is taken away only when monitoring that was running ends. The first look in a new process, with nothing connected yet,
         // is not that: the periodic check may have posted "Monitoring stopped", and nothing has brought monitoring back.
         var monitoring = false
-        combine(state, settings.enabled, entitled) { current, on, allowed -> if (on && allowed) current as? AppState.Connected else null }
+        combine(state, choices) { current, chosen -> (current as? AppState.Connected)?.takeIf { chosen.isOn(it.host.id) } }
             .distinctUntilChanged { old, new -> old?.session === new?.session }
             .collectLatest { connected ->
                 if (connected == null) {
@@ -191,7 +231,7 @@ class MonitorCoordinator(
                 session.connection.first { it == ConnState.Online }
                 FinishedNotifier(
                     sessions = session.root.sessions,
-                    watch = alerts.settings.watch,
+                    watch = alerts.settings.watch.map { it.forHost(connected.host.id) },
                     notify = alerts.sink::post,
                     cleared = alerts.sink::clear,
                     viewing = alerts.viewing,

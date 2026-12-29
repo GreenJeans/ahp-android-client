@@ -30,9 +30,12 @@ import dev.ahpclient.app.AppController
 import dev.ahpclient.direct.DirectHost
 import dev.ahpclient.app.AppState
 import dev.ahpclient.app.ConnectedHost
+import dev.ahpclient.app.HostAlertRows
+import dev.ahpclient.app.HostAlertText
 import dev.ahpclient.app.HostCatalog
 import dev.ahpclient.app.HostRef
 import dev.ahpclient.app.OpenChat
+import dev.ahpclient.app.PushArrivals
 import dev.ahpclient.app.SignInStep
 import dev.ahpclient.app.WriteGatePointer
 import dev.ahpclient.data.UiSettings
@@ -70,6 +73,7 @@ import dev.ahpclient.ui.chat.rememberTranscript
 import dev.ahpclient.ui.theme.AhpTheme
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import dev.ahpclient.push.PushToggle
 
 /** Picks the screen for the current [AppState]. Holds no state of its own beyond what the controller and the settings expose. */
@@ -79,10 +83,9 @@ fun AppRoot(
     ui: UiSettings,
     onOpenGitHub: (String) -> Unit,
     onCopyCode: (String) -> Unit,
-    monitorEnabled: Boolean = false,
     notificationsAllowed: Boolean = true,
-    onMonitorChange: (Boolean) -> Unit = {},
-    alerts: FinishedAlertsUi = FinishedAlertsUi(),
+    /** Each host's own monitoring and finished-alert switches. */
+    hostAlerts: HostAlertsUi = HostAlertsUi(),
     /** How many notification taps asked for a session; each one closes the side menu, even when that session is already open. */
     sessionRequests: Int = 0,
     quickReplyProvider: QuickReplyController? = null,
@@ -104,7 +107,7 @@ fun AppRoot(
                     AppState.Restoring -> Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).testTag("restoring"), contentAlignment = Alignment.Center) { Busy("Loading…") }
                     is AppState.SignedOut -> SignInScreen(current, controller::signIn, controller::cancelSignIn, onOpenGitHub, onCopyCode, onUseDirect = controller::useDirectHosts, onTryDemo = controller::openDemoWorkspace)
                     // One call for both, so that going from the host list to a host (and back) keeps the menu, and the sheet over it, as they are.
-                    AppState.Hosts, is AppState.Connected -> Shell(controller, ui, catalog, current as? AppState.Connected, monitorEnabled, notificationsAllowed, onMonitorChange, alerts, sessionRequests, quickReplyProvider, onOpenGitHub, onCopyCode, push, githubBuild)
+                    AppState.Hosts, is AppState.Connected -> Shell(controller, ui, catalog, current as? AppState.Connected, notificationsAllowed, hostAlerts, sessionRequests, quickReplyProvider, onOpenGitHub, onCopyCode, push, githubBuild)
                 }
             }
         }
@@ -126,10 +129,8 @@ private fun Shell(
     ui: UiSettings,
     hosts: HostCatalog,
     connected: AppState.Connected?,
-    monitorEnabled: Boolean,
     notificationsAllowed: Boolean,
-    onMonitorChange: (Boolean) -> Unit,
-    alerts: FinishedAlertsUi,
+    hostAlerts: HostAlertsUi,
     sessionRequests: Int,
     quickReplyProvider: QuickReplyController? = null,
     onOpenGitHub: (String) -> Unit = {},
@@ -160,6 +161,10 @@ private fun Shell(
     // Kept here, above the page switch, so the list keeps its scroll position while the menu is closed and opened.
     val listState = rememberLazyListState()
 
+    val alerts = hostAlerts.forHost(connected?.host?.id)
+    val pushIds by (push?.coordinator?.installIds ?: remember { MutableStateFlow(emptyMap()) }).collectAsStateWithLifecycle()
+    val pushStatus by (push?.coordinator?.status ?: remember { MutableStateFlow(emptyMap()) }).collectAsStateWithLifecycle()
+    val pushArrivals by (push?.coordinator?.arrivals ?: remember { flowOf(PushArrivals.NotRecorded) }).collectAsStateWithLifecycle(PushArrivals.NotRecorded)
     val open = connected?.open
     // One of the host's own terminals, over the session or over nothing: it is the host's, not a session's.
     val hostTerminal = connected?.terminal
@@ -421,10 +426,6 @@ private fun Shell(
                 if (quickReplyProvider != null) {
                     LaunchedEffect(quickReplyProvider) { quickReplyProvider.refreshStatus() }
                 }
-                val pushIds by (push?.coordinator?.installIds ?: remember { MutableStateFlow(emptyMap()) }).collectAsStateWithLifecycle()
-                val pushStatus by (push?.coordinator?.status ?: remember { MutableStateFlow(emptyMap()) }).collectAsStateWithLifecycle()
-                val pushOffered by (connected?.session?.pushOffered ?: remember { MutableStateFlow(false) }).collectAsStateWithLifecycle()
-                val pushHostId = connected?.host?.id
                 SettingsScreen(
                     onBack = { page = Page.MAIN },
                     signedIn = controller.isSignedIn,
@@ -446,11 +447,18 @@ private fun Shell(
                     hasToken = controller::directHostHasToken,
                     hostFiles = hostFiles,
                     connectedId = connected?.host?.id,
-                    monitorEnabled = monitorEnabled,
-                    notificationsAllowed = notificationsAllowed,
-                    onMonitorChange = onMonitorChange,
-                    finishedAll = alerts.watch.all,
-                    onFinishedAll = alerts.onAll,
+                    hostAlerts = HostAlertRows.of(
+                        connected = activeHostList.map { it.host },
+                        catalog = hosts,
+                        monitoring = hostAlerts.monitoring,
+                        finished = hostAlerts.finished,
+                        pushOn = pushIds.keys,
+                        arrivals = pushArrivals,
+                        proUnlocked = proUnlocked,
+                        now = now,
+                    ),
+                    onOpenHosts = { hostSheet = true },
+                    notificationsAllowed = push?.notificationsAllowed ?: notificationsAllowed,
                     interactionAllowed = interactionAllowed,
                     interactionSupported = controller.interactionSupported,
                     onInteractionChange = { on ->
@@ -501,25 +509,6 @@ private fun Shell(
                     githubBuild = githubBuild,
                     onPurchasePro = controller::purchasePro,
                     onRestorePro = controller::restorePro,
-                    pushToggle = push?.let {
-                        PushToggle.view(
-                            connected = pushHostId != null,
-                            on = pushHostId != null && pushHostId in pushIds,
-                            hostOffers = pushOffered,
-                            notificationsAllowed = it.notificationsAllowed ?: notificationsAllowed,
-                            proUnlocked = proUnlocked,
-                            pushServiceAvailable = it.pushServiceAvailable(),
-                            status = pushHostId?.let { id -> pushStatus[id] },
-                            words = it.words,
-                        )
-                    },
-                    onPushChange = { on ->
-                        if (push != null && pushHostId != null) push.onChange(pushHostId, on) { saved -> if (!saved) platformUi.showToast("Could not save the setting") }
-                    },
-                    onCopyText = { text ->
-                        platformUi.copyToClipboard("Push relay setting", text)
-                        platformUi.showToast("Copied")
-                    },
                     onDebugProChange = if (platformUi.isDebuggable) {
                         { on -> scope.launch { controller.setProUnlocked(on) } }
                     } else null,
@@ -607,10 +596,38 @@ private fun Shell(
             onConnectHost = controller::connectHost,
             onDisconnectHost = controller::disconnectHost,
             onTryDemo = controller::openDemoWorkspace,
-            // The automations master switch sits in each connected host's own card, and writes to that host only.
+            // The automations master switch and the notification switches sit in each connected host's own card, and are that host's only.
             hostControls = { host ->
                 activeHostList.firstOrNull { it.host.id == host.id }?.let { entry ->
                     MasterSwitchRow(entry.host, entry.session) { confirmation -> controller.setAutomationsEnabled(confirmation) }
+                    val pushOffered by entry.session.pushOffered.collectAsStateWithLifecycle()
+                    HostAlertControls(
+                        monitoring = hostAlerts.monitoring.isOn(host.id),
+                        onMonitor = { on -> hostAlerts.onMonitor(host.id, on) },
+                        finishedAll = hostAlerts.finished.all.isOn(host.id),
+                        onFinishedAll = { on -> hostAlerts.onFinishedAll(host.id, on) },
+                        notificationsAllowed = notificationsAllowed,
+                        proUnlocked = proUnlocked,
+                        shown = host.id == connected?.host?.id,
+                        push = push?.let {
+                            PushToggle.view(
+                                connected = true,
+                                on = host.id in pushIds,
+                                hostOffers = pushOffered,
+                                notificationsAllowed = it.notificationsAllowed ?: notificationsAllowed,
+                                proUnlocked = proUnlocked,
+                                pushServiceAvailable = it.pushServiceAvailable(),
+                                status = pushStatus[host.id],
+                                words = it.words,
+                            )
+                        },
+                        lastPush = HostAlertText.lastPush(pushArrivals, host.id, now),
+                        onPush = { on -> push?.onChange?.invoke(host.id, on) { saved -> if (!saved) platformUi.showToast("Could not save the setting") } },
+                        onCopyText = { text ->
+                            platformUi.copyToClipboard("Push relay setting", text)
+                            platformUi.showToast("Copied")
+                        },
+                    )
                 }
             },
         )

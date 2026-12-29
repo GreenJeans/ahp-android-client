@@ -24,8 +24,9 @@ import dev.ahpclient.monitor.EXTRA_PUSH_SECRET
 import dev.ahpclient.ui.PushSettingsUi
 import java.security.MessageDigest
 import dev.ahpclient.app.MonitorToggle
-import dev.ahpclient.state.FinishedWatch
-import dev.ahpclient.ui.FinishedAlertsUi
+import dev.ahpclient.state.FinishedChoices
+import dev.ahpclient.state.HostChoices
+import dev.ahpclient.ui.HostAlertsUi
 import dev.ahpclient.ui.HostFiles
 import dev.ahpclient.ui.AppRoot
 import dev.ahpclient.ui.copyToClipboard
@@ -62,7 +63,7 @@ class MainActivity : FragmentActivity() {
                 onAnswered()
             }
         },
-        apply = { on -> container.setMonitoring(on) },
+        apply = { hostId, on -> container.setMonitoring(hostId, on) },
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,8 +73,8 @@ class MainActivity : FragmentActivity() {
         // A recreated activity (rotation) still holds the launching intent; only a fresh launch should act on it.
         if (savedInstanceState == null) openRequestedSession(intent)
         setContent {
-            val monitorEnabled by container.monitor.enabled.collectAsState(initial = false)
-            val finishedWatch by container.monitor.finishedWatch.collectAsState(initial = FinishedWatch())
+            val monitoring by container.monitor.choices.collectAsState(initial = HostChoices())
+            val finished by container.monitor.finishedWatch.collectAsState(initial = FinishedChoices())
             AppRoot(
                 controller = container.controller,
                 ui = container.ui,
@@ -81,10 +82,8 @@ class MainActivity : FragmentActivity() {
                     if (!openInBrowser(this, url)) Toast.makeText(this, "No browser found. Open the address on another device.", Toast.LENGTH_LONG).show()
                 },
                 onCopyCode = { code -> copyToClipboard(this, "GitHub code", code) },
-                monitorEnabled = monitorEnabled,
                 notificationsAllowed = notificationsAllowed,
-                onMonitorChange = ::setMonitoring,
-                alerts = FinishedAlertsUi(finishedWatch, monitorEnabled, container::setWatchAll, container::setWatched),
+                hostAlerts = HostAlertsUi(monitoring, finished, ::setMonitoring, container::setWatchAll, container::setWatched),
                 sessionRequests = sessionRequests,
                 quickReplyProvider = container.quickReplyProvider,
                 githubBuild = BuildConfig.GITHUB_BUILD,
@@ -131,7 +130,7 @@ class MainActivity : FragmentActivity() {
         if (notificationsAllowed) container.refreshMonitorNotification()
     }
 
-    private fun setMonitoring(on: Boolean) = monitorToggle.request(on)
+    private fun setMonitoring(hostId: String, on: Boolean) = monitorToggle.request(hostId, on)
 
     private fun hasNotificationPermission(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||

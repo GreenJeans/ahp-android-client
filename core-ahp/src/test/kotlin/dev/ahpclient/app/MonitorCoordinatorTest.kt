@@ -1,5 +1,6 @@
 package dev.ahpclient.app
 
+import dev.ahpclient.platform.IOException
 import dev.ahpclient.security.FakeBox
 import dev.ahpclient.security.FakeStore
 import dev.ahpclient.security.SessionListCache
@@ -7,8 +8,9 @@ import dev.ahpclient.state.ApprovalTarget
 import dev.ahpclient.state.Backoff
 import dev.ahpclient.state.CHAT_A
 import dev.ahpclient.state.ConnState
+import dev.ahpclient.state.FinishedChoices
 import dev.ahpclient.state.FinishedSession
-import dev.ahpclient.state.FinishedWatch
+import dev.ahpclient.state.HostChoices
 import dev.ahpclient.state.HostConnector
 import dev.ahpclient.state.HostScript
 import dev.ahpclient.state.HostSession
@@ -39,12 +41,28 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-private class FakeSettings(initial: Boolean) : MonitorSettings {
+private class FakeSettings(initial: HostChoices) : MonitorSettings {
     val flow = MutableStateFlow(initial)
-    override val enabled = flow
+    override val choices = flow
 
-    override suspend fun setEnabled(on: Boolean) {
-        flow.value = on
+    override suspend fun setEnabled(hostId: String, on: Boolean) {
+        flow.value = flow.value.copy(byHost = flow.value.byHost + (hostId to on))
+    }
+
+    override suspend fun clear() {
+        flow.value = HostChoices()
+    }
+
+    override suspend fun forget(hostId: String) {
+        flow.value = flow.value.copy(byHost = flow.value.byHost - hostId)
+    }
+}
+
+private class StoredLastHost(var id: String?, private val broken: Boolean = false) : LastHostStore {
+    override suspend fun get(): String? = if (broken) throw IOException("unreadable") else id
+
+    override suspend fun set(tunnelId: String) {
+        id = tunnelId
     }
 }
 
@@ -91,12 +109,16 @@ private class FakeSink : InputNeededSink {
     }
 }
 
-private class FakeWatch(initial: FinishedWatch = FinishedWatch()) : FinishedWatchSettings {
+private class FakeWatch(initial: FinishedChoices = FinishedChoices()) : FinishedWatchSettings {
     val flow = MutableStateFlow(initial)
     override val watch = flow
 
-    override suspend fun setAll(on: Boolean) {
-        flow.value = flow.value.copy(all = on)
+    override suspend fun setAll(hostId: String, on: Boolean) {
+        flow.value = flow.value.copy(all = flow.value.all.copy(byHost = flow.value.all.byHost + (hostId to on)))
+    }
+
+    override suspend fun forget(hostId: String) {
+        flow.value = flow.value.copy(all = flow.value.all.copy(byHost = flow.value.all.byHost - hostId))
     }
 
     override suspend fun setSession(resource: String, on: Boolean) {
@@ -138,12 +160,14 @@ class MonitorCoordinatorTest {
         finished: FinishedAlerts? = null,
         startWorks: Boolean = true,
         problems: MonitorProblemSink? = null,
+        lastHost: LastHostStore? = null,
+        choices: HostChoices = HostChoices(byHost = mapOf("t" to enabled)),
     ): Rig {
         val state = MutableStateFlow<AppState>(AppState.Hosts)
-        val settings = FakeSettings(enabled)
+        val settings = FakeSettings(choices)
         val service = FakeService().also { it.startWorks = startWorks }
         val sink = FakeSink()
-        val coordinator = MonitorCoordinator(state, settings, service, sink, backgroundScope, debounceMs = 3_000, finished = finished, finishedDebounceMs = 5_000, problems = problems)
+        val coordinator = MonitorCoordinator(state, settings, service, sink, backgroundScope, debounceMs = 3_000, finished = finished, finishedDebounceMs = 5_000, problems = problems, lastHost = lastHost)
         coordinator.start()
         runCurrent()
         return Rig(state, settings, service, sink, coordinator)
@@ -252,7 +276,7 @@ class MonitorCoordinatorTest {
 
         assertEquals(emptyList(), problems.posted)
         assertEquals(clearsBefore + 1, problems.clears, "a start that works takes any warning away")
-        rig.coordinator.setEnabled(false)
+        rig.coordinator.setEnabled("t", false)
         runCurrent()
         assertEquals(clearsBefore + 2, problems.clears, "turning monitoring off takes it away too")
     }
@@ -289,7 +313,7 @@ class MonitorCoordinatorTest {
         assertEquals(0, rig.service.starts)
         assertNull(rig.coordinator.status.value)
 
-        rig.coordinator.setEnabled(true)
+        rig.coordinator.setEnabled("t", true)
         runCurrent()
 
         assertEquals(1, rig.service.starts)
@@ -302,7 +326,7 @@ class MonitorCoordinatorTest {
         connect(rig)
         val stopsBefore = rig.service.stops
 
-        rig.coordinator.setEnabled(false)
+        rig.coordinator.setEnabled("t", false)
         runCurrent()
 
         assertEquals(stopsBefore + 1, rig.service.stops)
@@ -507,7 +531,7 @@ class MonitorCoordinatorTest {
 
     @Test
     fun `a watched session that stops working alerts once after the debounce`() = runTest {
-        val watch = FakeWatch(FinishedWatch(all = true))
+        val watch = FakeWatch(FinishedChoices(HostChoices(byHost = mapOf("t" to true))))
         val sink = FakeFinishedSink()
         val rig = rig(finished = FinishedAlerts(watch, sink))
         val host = connect(rig)
@@ -529,7 +553,7 @@ class MonitorCoordinatorTest {
     @Test
     fun `a session left running when the app connected alerts when it stops`() = runTest {
         val sink = FakeFinishedSink()
-        val rig = rig(finished = FinishedAlerts(FakeWatch(FinishedWatch(all = true)), sink))
+        val rig = rig(finished = FinishedAlerts(FakeWatch(FinishedChoices(HostChoices(byHost = mapOf("t" to true)))), sink))
         val host = connect(rig)
         advanceTimeBy(10_000)
         assertEquals(emptyList(), sink.posted, "Session C was working when the list arrived: that is the baseline, not a stop")
@@ -548,7 +572,7 @@ class MonitorCoordinatorTest {
         val cache = SessionListCache(FakeBox(), FakeStore())
         cache.save("t", live.map { it.copy(status = SessionStatus.IN_PROGRESS) })
         val finished = FakeFinishedSink()
-        val rig = rig(finished = FinishedAlerts(FakeWatch(FinishedWatch(all = true)), finished))
+        val rig = rig(finished = FinishedAlerts(FakeWatch(FinishedChoices(HostChoices(byHost = mapOf("t" to true)))), finished))
         val release = CompletableDeferred<Unit>()
         val scripted = ScriptedConnector(HostScript())
         val host = HostSession(
@@ -590,7 +614,7 @@ class MonitorCoordinatorTest {
 
         val uri = host.root.sessions.value.first { it.title == "Session D" }.resource
         rig.coordinator.setWatched(uri, true)
-        assertEquals(FinishedWatch(sessions = setOf(uri)), rig.coordinator.finishedWatch.first())
+        assertEquals(FinishedChoices(sessions = setOf(uri)), rig.coordinator.finishedWatch.first())
         working(host, "Session D", SessionStatus.IN_PROGRESS)
         runCurrent()
         working(host, "Session D", SessionStatus.IDLE)
@@ -599,13 +623,13 @@ class MonitorCoordinatorTest {
         assertEquals(listOf("Session D"), sink.posted.map { it.title })
 
         rig.coordinator.setWatched(uri, false)
-        rig.coordinator.setWatchAll(true)
-        assertEquals(FinishedWatch(all = true), rig.coordinator.finishedWatch.first())
+        rig.coordinator.setWatchAll("t", true)
+        assertEquals(FinishedChoices(HostChoices(byHost = mapOf("t" to true))), rig.coordinator.finishedWatch.first())
     }
 
     @Test
     fun `with monitoring off nothing alerts, but the choice is still kept`() = runTest {
-        val watch = FakeWatch(FinishedWatch(all = true))
+        val watch = FakeWatch(FinishedChoices(HostChoices(byHost = mapOf("t" to true))))
         val sink = FakeFinishedSink()
         val rig = rig(enabled = false, finished = FinishedAlerts(watch, sink))
         val host = connect(rig)
@@ -616,15 +640,15 @@ class MonitorCoordinatorTest {
         advanceTimeBy(10_000)
         assertEquals(emptyList(), sink.posted)
 
-        rig.coordinator.setWatchAll(false)
-        assertEquals(FinishedWatch(), rig.coordinator.finishedWatch.first())
+        rig.coordinator.setWatchAll("t", false)
+        assertEquals(FinishedChoices(HostChoices(byHost = mapOf("t" to false))), rig.coordinator.finishedWatch.first())
     }
 
     @Test
     fun `the session on screen is not alerted, and turning monitoring off stops the alerts`() = runTest {
         val sink = FakeFinishedSink()
         var onScreen: String? = null
-        val rig = rig(finished = FinishedAlerts(FakeWatch(FinishedWatch(all = true)), sink, viewing = { onScreen }))
+        val rig = rig(finished = FinishedAlerts(FakeWatch(FinishedChoices(HostChoices(byHost = mapOf("t" to true)))), sink, viewing = { onScreen }))
         val host = connect(rig)
         onScreen = host.root.sessions.value.first { it.title == "Session D" }.resource
         working(host, "Session D", SessionStatus.IN_PROGRESS)
@@ -639,7 +663,7 @@ class MonitorCoordinatorTest {
         runCurrent()
         working(host, "Session D", SessionStatus.IDLE)
         runCurrent()
-        rig.settings.setEnabled(false)
+        rig.settings.setEnabled("t", false)
         runCurrent()
         advanceTimeBy(10_000)
         assertEquals(emptyList(), sink.posted, "monitoring was turned off before the alert was due")
@@ -649,10 +673,10 @@ class MonitorCoordinatorTest {
     fun `without finished alerts configured the choice is off and setting it does nothing`() = runTest {
         val rig = rig()
 
-        rig.coordinator.setWatchAll(true)
+        rig.coordinator.setWatchAll("t", true)
         rig.coordinator.setWatched("ahp-session:/x", true)
 
-        assertEquals(FinishedWatch(), rig.coordinator.finishedWatch.first())
+        assertEquals(FinishedChoices(), rig.coordinator.finishedWatch.first())
     }
 
     @Test
@@ -666,5 +690,104 @@ class MonitorCoordinatorTest {
         assertNull(OnScreen.session(inForeground = false, state = open), "pressing Home with a session open is not looking at it")
         assertNull(OnScreen.session(inForeground = true, state = connected), "no session is open")
         assertNull(OnScreen.session(inForeground = true, state = AppState.Hosts))
+    }
+
+    // ---- each host's own choice -------------------------------------------------------------------------------
+
+    private val otherTunnel = TunnelInfo("t2", "usw2", "build-box", 6, 1, emptyList())
+
+    /** A second host brought to the front, as the app does when the person switches. */
+    private suspend fun TestScope.show(rig: Rig, info: TunnelInfo): HostSession {
+        val host = HostSession(ScriptedConnector(HostScript()), backgroundScope, clientInfo, Backoff(), clientId = "c")
+        host.start()
+        host.connection.first { it == ConnState.Online }
+        rig.state.value = AppState.Connected(info, host)
+        runCurrent()
+        return host
+    }
+
+    @Test
+    fun `monitoring runs for a host it is on for and stops when a host it is off for is shown`() = runTest {
+        val rig = rig(choices = HostChoices(byHost = mapOf("t" to true)))
+        connect(rig)
+        assertEquals("Monitoring dev-box", rig.coordinator.status.value!!.title)
+
+        show(rig, otherTunnel)
+        assertNull(rig.coordinator.status.value, "the other host was never turned on")
+
+        rig.coordinator.setEnabled("t2", true)
+        runCurrent()
+        assertEquals("Monitoring build-box", rig.coordinator.status.value!!.title)
+        rig.coordinator.setEnabled("t", false)
+        runCurrent()
+        assertEquals("Monitoring build-box", rig.coordinator.status.value!!.title, "another host's switch does not touch this one")
+    }
+
+    @Test
+    fun `what was one switch for the app still holds for every host until a host is turned off`() = runTest {
+        val rig = rig(choices = HostChoices(carriedOver = true))
+        connect(rig)
+        assertNotNull(rig.coordinator.status.value)
+
+        rig.coordinator.setEnabled("t", false)
+        runCurrent()
+        assertNull(rig.coordinator.status.value)
+
+        show(rig, otherTunnel)
+        assertNotNull(rig.coordinator.status.value, "only the one host was turned off")
+    }
+
+    @Test
+    fun `every finished session is told of only on a host that has it on`() = runTest {
+        val sink = FakeFinishedSink()
+        val rig = rig(choices = HostChoices(carriedOver = true), finished = FinishedAlerts(FakeWatch(FinishedChoices(HostChoices(byHost = mapOf("t2" to true)))), sink))
+        suspend fun finish(host: HostSession) {
+            working(host, "Session D", SessionStatus.IN_PROGRESS)
+            runCurrent()
+            working(host, "Session D", SessionStatus.IDLE)
+            runCurrent()
+            advanceTimeBy(6_000)
+        }
+
+        finish(connect(rig))
+        assertEquals(emptyList(), sink.posted)
+        finish(show(rig, otherTunnel))
+        assertEquals(listOf("Session D"), sink.posted.map { it.title })
+    }
+
+    @Test
+    fun `Stop turns off the host being monitored and leaves the others`() = runTest {
+        val rig = rig(choices = HostChoices(byHost = mapOf("t" to true, "t2" to true)), lastHost = StoredLastHost("t2"))
+        connect(rig)
+
+        rig.coordinator.stop()
+        runCurrent()
+
+        assertNull(rig.coordinator.status.value)
+        assertEquals(mapOf("t" to false, "t2" to true), rig.settings.flow.value.byHost)
+    }
+
+    @Test
+    fun `Stop with nothing connected turns off the host last used, and everything when that is not known`() = runTest {
+        val both = HostChoices(byHost = mapOf("t" to true, "t2" to true))
+        val known = rig(choices = both, lastHost = StoredLastHost("t2"))
+        known.coordinator.stop()
+        assertEquals(mapOf("t" to true, "t2" to false), known.settings.flow.value.byHost)
+
+        listOf(null, StoredLastHost(null), StoredLastHost("t", broken = true)).forEach { store ->
+            val unknown = rig(choices = both.copy(carriedOver = true), lastHost = store)
+            unknown.coordinator.stop()
+            assertEquals(HostChoices(), unknown.settings.flow.value)
+        }
+    }
+
+    @Test
+    fun `a restarted process resumes only a last host that has monitoring on`() = runTest {
+        val settings = FakeSettings(HostChoices(byHost = mapOf("t" to true)))
+
+        assertTrue(settings.isOnForLast(StoredLastHost("t")))
+        assertFalse(settings.isOnForLast(StoredLastHost("t2")))
+        assertFalse(settings.isOnForLast(StoredLastHost(null)))
+        assertFalse(settings.isOnForLast(StoredLastHost("t", broken = true)))
     }
 }

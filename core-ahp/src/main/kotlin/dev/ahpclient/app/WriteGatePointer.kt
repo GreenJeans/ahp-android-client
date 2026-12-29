@@ -24,7 +24,7 @@ object WriteGatePointer {
         }
         val plural = control == Control.APPROVE
         return when (gate) {
-            WriteGate.CONSENT_OFF -> "$what ${if (plural) "are" else "is"} off for this host. Turn on Act for me in Settings › Permissions."
+            WriteGate.CONSENT_OFF -> "$what ${if (plural) "are" else "is"} off for this host. Turn on Act for me in Settings › Interaction."
             WriteGate.PRO_LOCKED -> "$what ${if (plural) "need" else "needs"} Pro. Unlock it in Settings."
             WriteGate.UNSUPPORTED -> "$what ${if (plural) "aren't" else "isn't"} available on this phone: it can't run the device check that acting needs."
         }
