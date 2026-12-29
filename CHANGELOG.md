@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 0.2.6 (Android `versionCode 9`)
+- Quick replies say what they fill in: every suggestion button is named for the message it puts in the box, and Settings says a tap fills the box rather than sending. (Closed-test feedback, December 28.)
+- A short "New to this?" note on the sign-in screen and the empty host list explains what a host is.
+- Waiting cards in the inbox carry the same parts in the same order, and the needs-you counts use the sessions' own words.
+
 ### Quick replies say what they fill in
 - Quick-reply buttons whose name did not match the message they put in the box are renamed: "Yes, go ahead" is "Use your recommendation", "Check edge cases" is "Any untested edge cases?", "Run tests" is "Run unit tests", "Let's adjust…" is "Do this instead…", and "Change approach…" now shows that its message is one to finish. The messages themselves are unchanged.
 - Settings says that tapping a suggestion fills the message box rather than sending, and that On demand is a sparkle button.
