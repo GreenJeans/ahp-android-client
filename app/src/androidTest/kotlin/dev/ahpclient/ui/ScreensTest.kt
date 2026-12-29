@@ -371,6 +371,7 @@ class ScreensTest {
         }
 
         rule.onNodeWithTag("quick_reply_row").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("quick_reply_hint").assertTextContains(QuickReplyMode.AUTO.description, substring = true)
         rule.onNodeWithTag("quick_reply_on_demand").assertTouchTargetAtLeast(48.dp).performClick()
         rule.onNodeWithTag("quick_reply_off").assertTouchTargetAtLeast(48.dp).performClick()
         assertEquals(listOf(QuickReplyMode.ON_DEMAND, QuickReplyMode.OFF), picked)

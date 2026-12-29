@@ -13,17 +13,25 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
 /**
- * When quick-reply suggestions are offered in the composer after an agent turn finishes.
+ * When quick-reply suggestions are offered in the composer after an agent turn finishes. [description] is what Settings says the
+ * mode does: tapping a suggestion only fills the message box ([QuickReplyChip]), so it must not read as if a tap sends.
  */
-enum class QuickReplyMode(val label: String) {
+enum class QuickReplyMode(val label: String, val description: String) {
     /** Automatically suggests quick replies when an agent turn completes. */
-    AUTO("Auto"),
+    AUTO(
+        "Auto",
+        "Suggests replies when a turn finishes. Tapping one puts its full text in the message box, to edit or send.",
+    ),
 
     /** Shows a button in the composer to generate quick replies on demand. */
-    ON_DEMAND("On demand"),
+    ON_DEMAND(
+        "On demand",
+        "Shows a sparkle button in the message box after a turn. Tap it for suggested replies; tapping one puts its full text in " +
+            "the message box, to edit or send.",
+    ),
 
     /** Quick-reply suggestions are hidden. */
-    OFF("Off"),
+    OFF("Off", "Off: no quick-reply suggestions are shown."),
     ;
 
     companion object {
@@ -86,6 +94,8 @@ enum class AiProviderKind(
 
 /**
  * One tappable quick reply chip. Tapping fills the composer with [prompt] so the user can edit or choose how to send it.
+ * [label] is all the person sees before tapping, so it must describe [prompt]; a built-in label ends in "…" exactly when its prompt
+ * is an opening the person has to finish.
  */
 data class QuickReplyChip(
     val label: String,
@@ -164,6 +174,13 @@ object QuickReplies {
     private const val JSON_FORMAT_INSTRUCTION =
         "Respond ONLY with valid JSON matching: " +
             "{\"replies\":[{\"label\":\"2-4 word button label\",\"prompt\":\"Full message to populate in the chat box\"}]}"
+
+    /**
+     * Holds an AI provider's button labels to the message each one fills in. [buildPrompt] appends this to every system prompt, so it
+     * also reaches a custom prompt and a default prompt saved in settings before this existed.
+     */
+    const val LABEL_MATCH_INSTRUCTION =
+        "Each label must describe what its own prompt says: if the prompt asks a question, the label must not read as an action or a decision."
 
     /** Delimiters wrapping the agent's response text in the user-turn body built by [buildPrompt]. */
     const val AGENT_RESPONSE_OPEN_TAG = "<agent_response>"
@@ -267,7 +284,7 @@ object QuickReplies {
                 source = QuickReplySource.HEURISTIC,
                 chips = listOf(
                     QuickReplyChip("Continue", "Please continue from where you left off."),
-                    QuickReplyChip("Change approach", "Instead of that approach, let's "),
+                    QuickReplyChip("Change approach…", "Instead of that approach, let's "),
                     QuickReplyChip("Summarize progress", "Briefly summarize what has been completed so far."),
                 ),
             )
@@ -333,8 +350,8 @@ object QuickReplies {
         } else {
             "$baseSystem\n\n$JSON_FORMAT_INSTRUCTION"
         }
-        // Appended unconditionally (unlike the JSON format instruction above) so a user-set prompt cannot drop it.
-        val effectiveSystem = "$withFormat\n\n$AGENT_DATA_GUARD_INSTRUCTION"
+        // Appended unconditionally (unlike the JSON format instruction above) so a user-set prompt cannot drop them.
+        val effectiveSystem = "$withFormat\n\n$LABEL_MATCH_INSTRUCTION\n\n$AGENT_DATA_GUARD_INSTRUCTION"
         return effectiveSystem to body
     }
 
@@ -957,9 +974,9 @@ object QuickReplies {
         }
 
         return listOf(
-            QuickReplyChip("Yes, go ahead", "Yes, please go ahead with your recommendation."),
+            QuickReplyChip("Use your recommendation", "Yes, please go ahead with your recommendation."),
             QuickReplyChip("Recommend one", "Which approach do you recommend and why?"),
-            QuickReplyChip("Let's adjust…", "Here is what I'd like to do instead: "),
+            QuickReplyChip("Do this instead…", "Here is what I'd like to do instead: "),
         )
     }
 
@@ -969,9 +986,9 @@ object QuickReplies {
         return buildList {
             add(QuickReplyChip("Looks good, continue", "Looks good! Please continue with the next step."))
             if (!mentionsTests) {
-                add(QuickReplyChip("Run tests", "Please run the unit tests to verify these changes."))
+                add(QuickReplyChip("Run unit tests", "Please run the unit tests to verify these changes."))
             } else {
-                add(QuickReplyChip("Check edge cases", "Are there any edge cases we should add test coverage for?"))
+                add(QuickReplyChip("Any untested edge cases?", "Are there any edge cases we should add test coverage for?"))
             }
             if (!mentionsCommit) {
                 add(QuickReplyChip("Commit changes", "Looks good. Please stage and commit these changes."))

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Quick replies say what they fill in
+- Quick-reply buttons whose name did not match the message they put in the box are renamed: "Yes, go ahead" is "Use your recommendation", "Check edge cases" is "Any untested edge cases?", "Run tests" is "Run unit tests", "Let's adjust…" is "Do this instead…", and "Change approach…" now shows that its message is one to finish. The messages themselves are unchanged.
+- Settings says that tapping a suggestion fills the message box rather than sending, and that On demand is a sparkle button.
+- AI providers are told that each button's name must describe its own message.
+
 ### What a host is
 - The sign-in screen and the empty host list have a short "New to this?" note: what a host is, that Hostline is the phone client for it, and how to get one. Nothing else on either screen changed.
 
