@@ -82,6 +82,16 @@ class DevTunnelsClientTest {
     }
 
     @Test
+    fun `an estate with no tunnels at all is an empty listing, not an error`() = withServer { server, client ->
+        // What the service returns for an account holding no tunnels: no "value" key at all.
+        server.json("{}")
+        server.json("""{"unexpected":true}""")
+
+        assertEquals(emptyList(), client.listAgentHostTunnels(token))
+        assertEquals(emptyList(), client.listAgentHostTunnels(token))
+    }
+
+    @Test
     fun `401 maps to AuthExpired and 403 to Forbidden`() = withServer { server, client ->
         server.json("{}", code = 401)
         server.json("{}", code = 403)
@@ -100,7 +110,7 @@ class DevTunnelsClientTest {
     @Test
     fun `a body that is not json or has the wrong shape is Malformed, not a crash`() = withServer { server, client ->
         server.json("<html>gateway error</html>")
-        server.json("""{"unexpected":true}""")
+        server.json("""{"value":42}""")
         server.json("""{"value":["not-an-object"]}""")
 
         repeat(3) { assertFailsWith<DevTunnelsException.Malformed> { client.listAgentHostTunnels(token) } }

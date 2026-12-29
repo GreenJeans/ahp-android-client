@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- **An account with no tunnels no longer breaks the Hosts list.** The Dev Tunnels service answers an empty estate with an empty object (no tunnel list at all); discovery read that as a malformed response and showed the raw error under "Other hosts". A missing tunnel list now reads as no tunnels.
+
 ### Settings grouped by task; notification switches on the host
 - Settings is now five groups: **Notifications, Accounts, Appearance, Interaction, About, legal and Pro**. Each setting is in one place only.
 - **"Notifications from this host", "Monitor in background" and "Alert when any session finishes" moved to the host**: they are on each connected host's card in the Hosts sheet, and no longer in Settings. Settings → Notifications lists the hosts with what each is set to, and leads there.
