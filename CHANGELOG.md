@@ -5,6 +5,21 @@
 ### Recent setups on the New session page
 - Under the choices, New session lists the agent and folder pairs used most recently on the connected hosts, naming the host when there is more than one. Picking one fills in the choices above; it starts nothing. They come from the session lists the app already has, so nothing more is asked of a host, and with none the page says so. The rest of the page is unchanged.
 
+### Fixed
+- **An account with no tunnels no longer breaks the Hosts list.** The Dev Tunnels service answers an empty estate with an empty object (no tunnel list at all); discovery read that as a malformed response and showed the raw error under "Other hosts". A missing tunnel list now reads as no tunnels.
+
+### Settings grouped by task; notification switches on the host
+- Settings is now five groups: **Notifications, Accounts, Appearance, Interaction, About, legal and Pro**. Each setting is in one place only.
+- **"Notifications from this host", "Monitor in background" and "Alert when any session finishes" moved to the host**: they are on each connected host's card in the Hosts sheet, and no longer in Settings. Settings → Notifications lists the hosts with what each is set to, and leads there.
+- **Monitoring and finished alerts are now each host's own choice.** They were one switch for the whole app. What you had on stays on for every host until you turn a host off; on a new install every host starts off. Stop on the monitoring notification turns off the host it names. With several hosts connected only the one shown is monitored, as before, and the switch on the others now says so.
+- **The push switch says when a push last arrived** from that host, or that none has been recorded, so a switch that is on over a dead path shows. Only the time is kept, on the phone, and it goes when the switch is turned off or the host is removed. Not recorded on iOS yet, and the switch says that.
+- Hints that pointed to "Settings › Permissions" now say "Settings › Interaction".
+
+### 0.2.6 (Android `versionCode 9`)
+- Quick replies say what they fill in: every suggestion button is named for the message it puts in the box, and Settings says a tap fills the box rather than sending. (Closed-test feedback, December 28.)
+- A short "New to this?" note on the sign-in screen and the empty host list explains what a host is.
+- Waiting cards in the inbox carry the same parts in the same order, and the needs-you counts use the sessions' own words.
+
 ### Quick replies say what they fill in
 - Quick-reply buttons whose name did not match the message they put in the box are renamed: "Yes, go ahead" is "Use your recommendation", "Check edge cases" is "Any untested edge cases?", "Run tests" is "Run unit tests", "Let's adjust…" is "Do this instead…", and "Change approach…" now shows that its message is one to finish. The messages themselves are unchanged.
 - Settings says that tapping a suggestion fills the message box rather than sending, and that On demand is a sparkle button.

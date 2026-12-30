@@ -2,7 +2,7 @@ package dev.ahpclient.push
 
 import dev.ahpclient.ahp.PushProtocol
 
-/** What the Notifications switch in Settings shows for the connected host. */
+/** What the Notifications switch shows on a host's card. */
 data class PushToggleView(
     val checked: Boolean,
     /** Whether the switch can be moved now. Off it can always be turned, so a consent given can always be taken back. */

@@ -269,7 +269,7 @@ fun SessionMenu(
                         open = false
                         alerts.onSession(sessionUri, !on)
                         // The alert comes from the background service, so with it off a choice made here would never be heard.
-                        if (!on && !alerts.monitoring) onNotice("Alerts need Monitor in background. Turn it on in Settings.")
+                        if (!on && !alerts.monitoring) onNotice("Alerts need Monitor in background. Turn it on for this host, in Hosts.")
                     },
                     modifier = Modifier.semantics { stateDescription = if (everySession) "On for every session" else if (on) "On" else "Off" }.testTag("toggle_alert"),
                 )

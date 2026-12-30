@@ -56,7 +56,7 @@ class MonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            container.setMonitoring(false)
+            container.stopMonitoring()
             // The coordinator stops the service too when it sees the setting change; this covers a Stop tapped on a stale notification.
             stopSelf()
             return START_NOT_STICKY
@@ -75,7 +75,7 @@ class MonitorService : Service() {
 
     /** The platform can still time a foreground service out (Android 15 limits data sync to about six hours); it must stop when told to, so say why and turn monitoring off. */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        container.setMonitoring(false)
+        container.stopMonitoring()
         MonitorChannels.ensure(this)
         getSystemService(NotificationManager::class.java).notify(
             TIMEOUT_ID,

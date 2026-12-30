@@ -3,17 +3,22 @@ package dev.ahpclient.push
 import dev.ahpclient.ahp.PushDeviceChange
 import dev.ahpclient.ahp.PushGrant
 import dev.ahpclient.app.ConnectedHost
+import dev.ahpclient.app.PushArrivals
 import dev.ahpclient.platform.IOException
+import dev.ahpclient.platform.Instant
 import dev.ahpclient.platform.randomUuid
 import dev.ahpclient.state.ConnState
 import dev.ahpclient.state.HostSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -40,6 +45,17 @@ class InMemoryPushInstallStore : PushInstallStore {
     override suspend fun save(hostId: String, installId: String?) {
         if (installId == null) ids.remove(hostId) else ids[hostId] = installId
     }
+}
+
+/** When a push last arrived from each host, kept between runs. Only a message one host's key opened counts: any other names no host. */
+interface PushArrivalStore {
+    val last: Flow<Map<String, Instant>>
+
+    /** @throws IOException when it cannot be saved. */
+    suspend fun record(hostId: String, at: Instant)
+
+    /** @throws IOException when it cannot be saved. */
+    suspend fun forget(hostId: String)
 }
 
 /**
@@ -74,7 +90,14 @@ class PushCoordinator(
     private val onLastOff: suspend () -> Unit = {},
     /** How long [onLastOff] may take: the FCM token deletion's own limit, not [removeTimeoutMs]. */
     private val tokenDeleteTimeoutMs: Long = 15_000,
+    /** Where arrivals are kept; null on a platform that cannot record them. A host's is dropped when its Notifications go off. */
+    private val arrivalStore: PushArrivalStore? = null,
+    /** Told of each host that is gone for good (removed, or its account signed out), to drop what else is kept for it. */
+    private val onForgotten: suspend (hostId: String) -> Unit = {},
 ) : HostPushHooks {
+    /** When a push last arrived from each host, or that this platform does not record it. */
+    val arrivals: Flow<PushArrivals> = arrivalStore?.last?.map { PushArrivals.Recorded(it) } ?: flowOf(PushArrivals.NotRecorded)
+
     private val _installIds = MutableStateFlow<Map<String, String>>(emptyMap())
 
     /** The hosts with Notifications on, by host id, with this install's id on each. */
@@ -166,6 +189,7 @@ class PushCoordinator(
         lock.withLock { withTimeoutOrNull(removeTimeoutMs) { registrar.unregister(hostId, session?.push) } }
         session?.restart()
         lastOffIfNone()
+        forgetArrival(hostId)
         return try {
             installs.save(hostId, null)
             true
@@ -217,6 +241,20 @@ class PushCoordinator(
             // Gone for this run; an entry for a host that no longer exists is never read.
         }
         if (wasOn) lastOffIfNone()
+        forgetArrival(hostId)
+        try {
+            onForgotten(hostId)
+        } catch (_: IOException) {
+            // As above: what is left is for a host that no longer exists.
+        }
+    }
+
+    private suspend fun forgetArrival(hostId: String) {
+        try {
+            arrivalStore?.forget(hostId)
+        } catch (_: IOException) {
+            // An old time stays for a host whose switch is off, where it is not shown; the next arrival replaces it.
+        }
     }
 
     /** Called right after one host's Notifications went off: when that was the last one on, delivery stops. */
