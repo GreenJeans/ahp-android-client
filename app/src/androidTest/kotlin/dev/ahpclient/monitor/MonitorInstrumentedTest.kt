@@ -13,7 +13,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.ahpclient.MainActivity
 import dev.ahpclient.state.FinishedSession
+import dev.ahpclient.push.PushNotifier
+import dev.ahpclient.push.PushPost
 import dev.ahpclient.state.InputNeeded
+import dev.ahpclient.state.NotificationClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -52,30 +55,30 @@ class MonitorInstrumentedTest {
 
     @Test
     fun aNeedsInputNotificationCarriesTheTitleButHidesItOnALockedScreen() {
-        NotificationInputNeededSink(context).post(InputNeeded("ahp-session:/abc", "Fix the build"))
+        NotificationInputNeededSink(context).post(InputNeeded("ahp-session:/abc", "Fix the build", place = "dev-box"))
 
         val shown = checkNotNull(waitForNotification("ahp-session:/abc")) { "the notification was never posted" }.notification
-        assertEquals("Needs your input", shown.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Needs you on dev-box", shown.extras.getString(Notification.EXTRA_TITLE))
         assertEquals("Fix the build", shown.extras.getString(Notification.EXTRA_TEXT))
         assertEquals(Notification.VISIBILITY_PRIVATE, shown.visibility)
-        assertEquals(MonitorChannels.INPUT_NEEDED, shown.channelId)
+        assertEquals(NotificationClass.NEEDS_YOU.channelId, shown.channelId)
         val lockScreen = checkNotNull(shown.publicVersion) { "no lock-screen version" }
-        assertEquals("A session needs your input", lockScreen.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Needs you on dev-box", lockScreen.extras.getString(Notification.EXTRA_TITLE))
         assertFalse("the title must not reach the lock screen", lockScreen.extras.keySet().any { lockScreen.extras.get(it)?.toString()?.contains("Fix the build") == true })
         assertNotNull(shown.contentIntent)
     }
 
     @Test
     fun theAlertShowsWhatTheSessionWaitsForWithTheTitleBesideItAndHidesBothOnALockedScreen() {
-        NotificationInputNeededSink(context).post(InputNeeded("ahp-session:/abc", "Color preference", "Which season do you prefer?"))
+        NotificationInputNeededSink(context).post(InputNeeded("ahp-session:/abc", "Color preference", "Which season do you prefer?", shape = "question", place = "dev-box"))
 
         val shown = checkNotNull(waitForNotification("ahp-session:/abc")) { "the notification was never posted" }.notification
-        assertEquals("Needs your input", shown.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Needs you: question on dev-box", shown.extras.getString(Notification.EXTRA_TITLE))
         assertEquals("Which season do you prefer?", shown.extras.getString(Notification.EXTRA_TEXT))
         assertEquals("Color preference", shown.extras.getString(Notification.EXTRA_SUB_TEXT))
         assertEquals("Which season do you prefer?", shown.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString())
         val lockScreen = checkNotNull(shown.publicVersion) { "no lock-screen version" }
-        assertEquals("A session needs your input", lockScreen.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Needs you on dev-box", lockScreen.extras.getString(Notification.EXTRA_TITLE))
         val everythingOnTheLockScreen = lockScreen.extras.keySet().mapNotNull { lockScreen.extras.get(it)?.toString() }.joinToString("\n")
         assertFalse("the question must not reach the lock screen", everythingOnTheLockScreen.contains("season"))
         assertFalse("the title must not reach the lock screen", everythingOnTheLockScreen.contains("Color preference"))
@@ -103,23 +106,24 @@ class MonitorInstrumentedTest {
         MonitorChannels.ensure(context)
 
         assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(MonitorChannels.MONITOR).importance)
-        assertEquals(NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel(MonitorChannels.INPUT_NEEDED).importance)
-        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, manager.getNotificationChannel(MonitorChannels.FINISHED).importance)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel(NotificationClass.NEEDS_YOU.channelId).importance)
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, manager.getNotificationChannel(NotificationClass.VERDICT.channelId).importance)
+        assertEquals("silent", NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(NotificationClass.FINISHED.channelId).importance)
     }
 
     @Test
     fun aFinishedNotificationNamesTheSessionAndHowItEndedAndHidesBothOnALockedScreen() {
-        NotificationFinishedSink(context).post(FinishedSession("ahp-session:/abc", "Fix the build", failed = false, tookMs = 496_000))
+        NotificationFinishedSink(context).post(FinishedSession("ahp-session:/abc", "Fix the build", failed = false, tookMs = 496_000, place = "dev-box"))
 
         val shown = checkNotNull(waitForNotification("ahp-session:/abc")) { "the notification was never posted" }.notification
         assertEquals("Fix the build", shown.extras.getString(Notification.EXTRA_TITLE))
         assertEquals("Done · 8m 16s", shown.extras.getString(Notification.EXTRA_TEXT))
-        assertEquals(MonitorChannels.FINISHED, shown.channelId)
+        assertEquals(NotificationClass.FINISHED.channelId, shown.channelId)
         assertEquals(Notification.VISIBILITY_PRIVATE, shown.visibility)
         assertNotNull(shown.contentIntent)
         assertTrue("tapping it clears it", shown.flags and Notification.FLAG_AUTO_CANCEL != 0)
         val lockScreen = checkNotNull(shown.publicVersion) { "no lock-screen version" }
-        assertEquals("A session finished", lockScreen.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Finished on dev-box", lockScreen.extras.getString(Notification.EXTRA_TITLE))
         val everythingOnTheLockScreen = lockScreen.extras.keySet().mapNotNull { lockScreen.extras.get(it)?.toString() }.joinToString("\n")
         assertFalse("the title must not reach the lock screen", everythingOnTheLockScreen.contains("Fix the build"))
         assertFalse("the result must not reach the lock screen", everythingOnTheLockScreen.contains("8m"))
@@ -154,13 +158,87 @@ class MonitorInstrumentedTest {
 
         val now = manager.activeNotifications.filter { it.tag == "ahp-session:/abc" }
         assertEquals("the needs-input and the finished alert of one session live side by side", 2, now.size)
-        assertEquals(setOf("Needs your input", "Second"), now.map { it.notification.extras.getString(Notification.EXTRA_TITLE) }.toSet())
+        assertEquals(setOf("Needs you", "Second"), now.map { it.notification.extras.getString(Notification.EXTRA_TITLE) }.toSet())
 
         finished.clear("ahp-session:/abc")
         Thread.sleep(300)
         val left = manager.activeNotifications.filter { it.tag == "ahp-session:/abc" }
         assertEquals(1, left.size)
-        assertEquals(MonitorChannels.INPUT_NEEDED, left.single().notification.channelId)
+        assertEquals(NotificationClass.NEEDS_YOU.channelId, left.single().notification.channelId)
+    }
+
+    private fun finishedLine() = manager.activeNotifications.firstOrNull { it.tag == SessionNotices.GROUP_TAG }?.notification
+
+    @Test
+    fun finishedSessionsAreOneGroupWhoseLineCountsThemAndGoesWithTheLast() {
+        val sink = NotificationFinishedSink(context)
+        sink.post(FinishedSession("ahp-session:/g1", "First", failed = false, tookMs = null, place = "dev-box"))
+        sink.post(FinishedSession("ahp-session:/g2", "Second", failed = false, tookMs = null, place = "dev-box"))
+        waitForNotification("ahp-session:/g2")
+        Thread.sleep(300)
+
+        val line = checkNotNull(finishedLine()) { "no line for the group" }
+        assertEquals("2 sessions finished", line.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Finished on dev-box", line.publicVersion.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue(line.flags and Notification.FLAG_GROUP_SUMMARY != 0)
+        listOf("g1", "g2").forEach { assertEquals(line.group, checkNotNull(waitForNotification("ahp-session:/$it")).notification.group) }
+
+        // One straight after the other, before the system has taken the first away.
+        sink.clear("ahp-session:/g1")
+        sink.clear("ahp-session:/g2")
+        Thread.sleep(500)
+        assertNull("the line must not outlive its sessions", finishedLine())
+    }
+
+    private fun push(cls: NotificationClass, uri: String, ended: Boolean = false) = PushPost(cls, "Session: A", "Words of the host", uri, "host-a", uri, ended)
+
+    @Test
+    fun aVerdictPushHasItsOwnChannelAndHidesItsWordsOnALockedScreen() {
+        PushNotifier(context, "secret").post(push(NotificationClass.VERDICT, "ahp-session:/v"), "dev-box", sentAt = 1_000)
+
+        val shown = checkNotNull(waitForNotification("ahp-session:/v")) { "the notification was never posted" }.notification
+        assertEquals(NotificationClass.VERDICT.channelId, shown.channelId)
+        assertEquals("Session: A", shown.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Verdict on dev-box", shown.publicVersion.extras.getString(Notification.EXTRA_TITLE))
+    }
+
+    @Test
+    fun aPushForAnAskTheMonitorHasJustToldOfLeavesTheMonitorsNotification() {
+        NotificationInputNeededSink(context).post(InputNeeded("ahp-session:/dup", "Fix the build", "Which branch?"))
+        waitForNotification("ahp-session:/dup")
+
+        PushNotifier(context, "secret").post(push(NotificationClass.NEEDS_YOU, "ahp-session:/dup"), null, sentAt = 1_000)
+        Thread.sleep(300)
+
+        assertEquals("Which branch?", checkNotNull(waitForNotification("ahp-session:/dup")).notification.extras.getString(Notification.EXTRA_TEXT))
+    }
+
+    @Test
+    fun theMonitorsAlertTakesThePlaceOfAPushForTheSameAskWithoutAlertingAgain() {
+        PushNotifier(context, "secret").post(push(NotificationClass.NEEDS_YOU, "ahp-session:/dup2"), null, sentAt = 1_000)
+        waitForNotification("ahp-session:/dup2")
+
+        NotificationInputNeededSink(context).post(InputNeeded("ahp-session:/dup2", "Fix the build", "Which branch?"))
+        Thread.sleep(300)
+
+        val shown = manager.activeNotifications.single { it.tag == "ahp-session:/dup2" }.notification
+        assertEquals("Which branch?", shown.extras.getString(Notification.EXTRA_TEXT))
+        assertTrue(shown.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+    }
+
+    @Test
+    fun aPushedStopTakesAwayTheAskPushedBeforeItAndNotOnePushedAfter() {
+        val notifier = PushNotifier(context, "secret")
+        notifier.post(push(NotificationClass.NEEDS_YOU, "ahp-session:/s"), null, sentAt = 2_000)
+        waitForNotification("ahp-session:/s")
+
+        notifier.settle(push(NotificationClass.FINISHED, "ahp-session:/s", ended = true), sentAt = 1_000)
+        Thread.sleep(300)
+        assertNotNull("a stop sent before the ask is not about it", manager.activeNotifications.firstOrNull { it.tag == "ahp-session:/s" })
+
+        notifier.settle(push(NotificationClass.FINISHED, "ahp-session:/s", ended = true), sentAt = 3_000)
+        Thread.sleep(300)
+        assertNull(manager.activeNotifications.firstOrNull { it.tag == "ahp-session:/s" })
     }
 
     @Test

@@ -220,7 +220,7 @@ class MonitorCoordinator(
             session.connection.first { it == ConnState.Online }
             InputNeededNotifier(
                 sessions = session.root.sessions,
-                notify = sink::post,
+                notify = { sink.post(it.copy(place = connected.host.name)) },
                 resolved = sink::clear,
                 debounceMs = debounceMs,
                 readDetail = { resource -> WaitingRequests.read(session, resource) },
@@ -232,7 +232,7 @@ class MonitorCoordinator(
                 FinishedNotifier(
                     sessions = session.root.sessions,
                     watch = alerts.settings.watch.map { it.forHost(connected.host.id) },
-                    notify = alerts.sink::post,
+                    notify = { alerts.sink.post(it.copy(place = connected.host.name)) },
                     cleared = alerts.sink::clear,
                     viewing = alerts.viewing,
                     debounceMs = finishedDebounceMs,

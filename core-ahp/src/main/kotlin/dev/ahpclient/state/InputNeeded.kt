@@ -124,6 +124,10 @@ data class InputNeeded(
     val question: QuestionTarget? = null,
     /** Whether [detail] is not all of what was read: nothing is decided beside words that were cut. */
     val detailCut: Boolean = false,
+    /** What kind of ask it is, in a word or two ([WaitingText.shape]); null when it could not be read. */
+    val shape: String? = null,
+    /** The name of the host the session is on. */
+    val place: String? = null,
 )
 
 /** What a notification says a session is waiting for: the one thing, or, with several, how many and what the first is. */
@@ -135,6 +139,17 @@ object WaitingText {
         // More than one is decided in the app, where each can be seen: the words say so, since there are no buttons to act on.
         val what = if (views.all { it.kind == "Approval" }) "approvals" else "requests"
         return "${views.size} $what waiting. First: $first. Open the app to decide."
+    }
+
+    /** What kind of ask it is: "approval", "question", "sign-in", or how many when there are several. */
+    fun shape(requests: List<SessionInputRequest>): String? {
+        val kinds = requests.map { SessionDetail.describe(it).kind }
+        return when {
+            kinds.isEmpty() -> null
+            kinds.size == 1 -> kinds.single().lowercase()
+            kinds.all { it == "Approval" } -> "${kinds.size} approvals"
+            else -> "${kinds.size} requests"
+        }
     }
 }
 
@@ -148,6 +163,7 @@ data class RequestRead(
     val question: QuestionTarget? = null,
     val ask: AskCard? = null,
     val readAt: Instant? = null,
+    val shape: String? = null,
 )
 
 /**
@@ -210,6 +226,7 @@ class InputNeededNotifier(
                             approval = read?.approval,
                             question = read?.question,
                             detailCut = read?.text?.let(::isCut) == true,
+                            shape = read?.shape,
                         ),
                     )
                 }

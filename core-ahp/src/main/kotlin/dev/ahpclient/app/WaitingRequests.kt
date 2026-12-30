@@ -23,8 +23,8 @@ object WaitingRequests {
             val state = combine(store.state, store.error) { loaded, error -> loaded to error }
                 .first { (loaded, error) -> loaded != null || error != null }
                 .first ?: return null
-            val text = WaitingText.of(state.inputNeeded.orEmpty())
-            return RequestRead(text, ApprovalTarget.from(state), QuestionTarget.from(state), AskCard.from(state), instantNow())
+            val asked = state.inputNeeded.orEmpty()
+            return RequestRead(WaitingText.of(asked), ApprovalTarget.from(state), QuestionTarget.from(state), AskCard.from(state), instantNow(), WaitingText.shape(asked))
         } finally {
             session.closeSession(resource)
         }

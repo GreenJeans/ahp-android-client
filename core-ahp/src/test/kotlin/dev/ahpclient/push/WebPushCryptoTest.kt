@@ -40,7 +40,7 @@ class WebPushCryptoTest {
         assertEquals("Session: Fix the login bug", notice.title)
         assertEquals("Attention needed in hostline.", notice.body)
         assertEquals("copilot:/2f4c1d9e-1111-4222-8333-944455556666", notice.uri)
-        assertTrue(notice.needsInput)
+        assertEquals(dev.ahpclient.state.NotificationClass.NEEDS_YOU, notice.cls)
     }
 
     @Test

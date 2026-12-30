@@ -28,10 +28,11 @@ object HostAlertText {
         else -> "On: stays connected and notifies you when a session needs you."
     }
 
-    fun finishedAll(on: Boolean, monitoring: Boolean, proUnlocked: Boolean): String = when {
+    /** @param heard whether anything tells this phone that a session stopped: monitoring, or the host's push. */
+    fun finishedAll(on: Boolean, heard: Boolean, proUnlocked: Boolean): String = when {
         !proUnlocked -> "Requires Pro."
-        on && monitoring -> "On: you are told when a session stops."
-        on -> "On, but needs Monitor in background."
+        on && heard -> "On: you are told when a session stops."
+        on -> "On, but needs Monitor in background or this host's notifications."
         else -> "Off: per-session alerts only."
     }
 
@@ -91,7 +92,7 @@ object HostAlertRows {
         val parts = listOfNotNull(
             if (id in pushOn) "Push on" + pushAge(id, arrivals, now) else null,
             if (monitored) "Monitored" else null,
-            if (finished.all.isOn(id)) (if (monitored) "Finished alerts on" else "Finished alerts need monitoring") else null,
+            if (finished.all.isOn(id)) (if (monitored || id in pushOn) "Finished alerts on" else "Finished alerts need monitoring or push") else null,
         )
         return if (parts.isEmpty()) "All off" else parts.joinToString(" · ")
     }

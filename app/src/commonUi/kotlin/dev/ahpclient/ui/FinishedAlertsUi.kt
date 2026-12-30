@@ -6,11 +6,11 @@ import dev.ahpclient.state.HostChoices
 
 /**
  * What the screens need for "alert me when it finishes" on one host: the choice (every session, or those picked with the bell), whether
- * background monitoring is on for the host (the alerts only come while it is), and how to pick a session.
+ * the phone hears of it at all ([heard]: background monitoring or the host's push is on), and how to pick a session.
  */
 data class FinishedAlertsUi(
     val watch: FinishedWatch = FinishedWatch(),
-    val monitoring: Boolean = false,
+    val heard: Boolean = false,
     val onSession: (resource: String, on: Boolean) -> Unit = { _, _ -> },
 )
 
@@ -22,8 +22,8 @@ data class HostAlertsUi(
     val onFinishedAll: (hostId: String, on: Boolean) -> Unit = { _, _ -> },
     val onSession: (resource: String, on: Boolean) -> Unit = { _, _ -> },
 ) {
-    /** The alerts of the host shown, or with none only the sessions picked. */
-    fun forHost(hostId: String?): FinishedAlertsUi =
+    /** The alerts of the host shown, or with none only the sessions picked. [pushOn] is the hosts whose push is on. */
+    fun forHost(hostId: String?, pushOn: Set<String> = emptySet()): FinishedAlertsUi =
         if (hostId == null) FinishedAlertsUi(FinishedWatch(sessions = finished.sessions), false, onSession)
-        else FinishedAlertsUi(finished.forHost(hostId), monitoring.isOn(hostId), onSession)
+        else FinishedAlertsUi(finished.forHost(hostId), monitoring.isOn(hostId) || hostId in pushOn, onSession)
 }

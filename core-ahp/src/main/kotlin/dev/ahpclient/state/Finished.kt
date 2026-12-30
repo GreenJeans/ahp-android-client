@@ -21,7 +21,14 @@ data class FinishedWatch(val all: Boolean = false, val sessions: Set<String> = e
  * A session that has stopped working. [tookMs] is how long it worked since this app saw it start, and null when it was already
  * working when the app first looked, because then the start is not known and a guess would be wrong.
  */
-data class FinishedSession(val resource: String, val title: String, val failed: Boolean, val tookMs: Long?)
+data class FinishedSession(
+    val resource: String,
+    val title: String,
+    val failed: Boolean,
+    val tookMs: Long?,
+    /** The name of the host the session is on. */
+    val place: String? = null,
+)
 
 /**
  * Finds the sessions that have stopped working between one list and the next: from working (in progress, or waiting on the user)
@@ -125,9 +132,6 @@ class FinishedNotifier(
 
 /** The words of a finished alert, so they are tested without a phone. */
 object FinishedText {
-    /** What the lock screen shows: the session's title and its result can both be sensitive. */
-    const val PUBLIC_TITLE = "A session finished"
-
     /** "Done · 8m 16s", "Failed · 2m 3s", or the word alone when the length is not known. */
     fun detail(finished: FinishedSession): String {
         val word = if (finished.failed) "Failed" else "Done"

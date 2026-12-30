@@ -182,7 +182,20 @@ is not replayed, so a program that redraws several lines in place shows what it 
 box). It rides on the message actions the interact tier already allows and adds no method. Only a model, and settings, that are
 exactly among the options the host listed are sent, and a pick the host stops offering is dropped instead of sent.
 
-**Approving from a notification.** While monitoring is on, the "needs your input" notification for a session that waits on
+**Notification classes** (Android). A notification about a session is one of three classes, each its own channel in the phone's settings
+(`NotificationClass`); monitoring's own two channels are apart from them.
+
+| Class | When | How |
+|---|---|---|
+| **Needs you** | A session waits on you | Alerts. Names the kind of ask and the host, and what is asked; buttons only as below |
+| **Verdict** | A push of kind `verdict` | Makes a sound. No host sends that kind yet |
+| **Finished** | A session ended | Silent, several grouped into one line, and off until chosen for a host or a session, for pushes as well as the app's own alerts |
+
+The lock screen shows the class and the host only. A notification goes when what it is about is resolved elsewhere (`ResolvedNotices`): the ask is
+answered or withdrawn, the finished session works again, or the result is read or archived. That is seen on a connected host's own list, on
+connecting or as it changes; nothing is polled for it. An ask that arrives both as a push and from monitoring alerts once (`OneBuzz`).
+
+**Approving from a notification.** While monitoring is on, the Needs you notification for a session that waits on
 exactly one tool call in a chat the session lists has buttons: a plain Deny and Approve when the host offered no options of its own,
 or else the host's own options in its own words (at most three, the refusal first), on its lock-screen version too, and only while acting for the user is on. The buttons carry only which call and option
 to decide; the live chat is what says whether it can still be decided, through the same `ChatInteractor` checks as on screen.

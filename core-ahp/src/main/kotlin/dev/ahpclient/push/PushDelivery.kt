@@ -1,14 +1,19 @@
 package dev.ahpclient.push
 
+import dev.ahpclient.state.FinishedChoices
+import dev.ahpclient.state.NotificationClass
+
 /** The notification a push message ends in. [hostId] and [uri] are set only for a message that was opened with a host's key. */
 data class PushPost(
-    val needsInput: Boolean,
+    val cls: NotificationClass,
     val title: String,
     val body: String?,
     /** The tag it is posted under: the session's address, so a push and a background-monitoring alert for one session replace each other. */
     val tag: String,
     val hostId: String?,
     val uri: String?,
+    /** The host said the session stopped, so an ask of it from before this message is over. */
+    val ended: Boolean = false,
 )
 
 /**
@@ -35,18 +40,36 @@ object PushDelivery {
         val notice = opened?.notice
         if (opened != null && notice != null) {
             return PushPost(
-                needsInput = notice.needsInput,
+                cls = notice.cls,
                 title = notice.title,
                 body = notice.body.ifEmpty { null },
                 tag = notice.uri ?: PLACEHOLDER_TAG,
                 hostId = opened.hostId,
                 uri = notice.uri,
+                ended = notice.ended,
             )
         }
         if (!hasKeys) return null
         if (!highPriority && urgency?.trim()?.lowercase() != "high") return null
-        return PushPost(needsInput = true, title = PushNotice.PLACEHOLDER_TITLE, body = null, tag = PLACEHOLDER_TAG, hostId = opened?.hostId, uri = null)
+        return PushPost(cls = NotificationClass.NEEDS_YOU, title = PushNotice.PLACEHOLDER_TITLE, body = null, tag = PLACEHOLDER_TAG, hostId = opened?.hostId, uri = null)
     }
+
+    /**
+     * Whether [post] is shown, given what the person chose to hear of when it finishes ([choices]; null when that could not be read, which is
+     * "nothing") and the session on screen now ([viewing]). Only a finished session is ever held back: that class is off until chosen, the
+     * same choice the app's own finished alerts go by.
+     */
+    fun isWanted(post: PushPost, choices: FinishedChoices?, viewing: String?): Boolean {
+        if (post.cls != NotificationClass.FINISHED) return true
+        val hostId = post.hostId ?: return false
+        return choices?.forHost(hostId)?.covers(post.uri.orEmpty()) == true && (post.uri == null || post.uri != viewing)
+    }
+
+    /**
+     * Whether [post], sent at [sentAt], says that the ask now showing is over. A message about a stop is not urgent and can be held back until
+     * after a later ask, so it settles only an ask that was itself pushed, and sent before it ([askSentAt], both by the push service's clock).
+     */
+    fun endsAsk(post: PushPost, sentAt: Long, askSentAt: Long?): Boolean = post.ended && askSentAt != null && sentAt > askSentAt
 
     data class Opened(val hostId: String, val notice: PushNotice?)
 

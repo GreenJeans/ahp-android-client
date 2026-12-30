@@ -1,5 +1,8 @@
 package dev.ahpclient.push
 
+import dev.ahpclient.state.FinishedChoices
+import dev.ahpclient.state.HostChoices
+import dev.ahpclient.state.NotificationClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -14,7 +17,7 @@ class PushDeliveryTest {
     fun `a readable notice is shown as the host worded it, linked to its session on that host`() {
         val opened = PushDelivery.Opened("host-a", notice("""{"title":"Session: A","body":"Session completed.","data":{"uri":"claude:/s1","kind":"idle"}}"""))
         val post = assertNotNull(PushDelivery.decide(opened, highPriority = false, urgency = "normal"))
-        assertEquals(PushPost(needsInput = false, title = "Session: A", body = "Session completed.", tag = "claude:/s1", hostId = "host-a", uri = "claude:/s1"), post)
+        assertEquals(PushPost(NotificationClass.FINISHED, title = "Session: A", body = "Session completed.", tag = "claude:/s1", hostId = "host-a", uri = "claude:/s1", ended = true), post)
     }
 
     @Test
@@ -32,7 +35,7 @@ class PushDeliveryTest {
                     assertNull(post.body)
                     assertNull(post.uri)
                     assertEquals(PushDelivery.PLACEHOLDER_TAG, post.tag)
-                    assertTrue(post.needsInput)
+                    assertEquals(NotificationClass.NEEDS_YOU, post.cls)
                 }
             }
         }
@@ -54,6 +57,53 @@ class PushDeliveryTest {
         assertNull(PushDelivery.decide(null, highPriority = false, urgency = null))
     }
 
+    private fun posted(kind: String?, uri: String? = "claude:/s1") = assertNotNull(
+        PushDelivery.decide(
+            PushDelivery.Opened("host-a", notice("""{"title":"t","data":{${uri?.let { "\"uri\":\"$it\"," }.orEmpty()}"kind":${kind?.let { "\"$it\"" }}}}""")),
+            highPriority = true,
+            urgency = "high",
+        ),
+    )
+
+    @Test
+    fun `each kind goes to its own class, and one this app does not know is routine`() {
+        assertEquals(NotificationClass.NEEDS_YOU, posted("needsInput").cls)
+        assertEquals(NotificationClass.VERDICT, posted("verdict").cls)
+        assertEquals(NotificationClass.FINISHED, posted("idle").cls)
+        assertEquals(NotificationClass.FINISHED, posted("somethingNew").cls)
+        assertEquals(NotificationClass.FINISHED, posted(null).cls)
+        assertEquals(listOf("idle"), listOf("needsInput", "verdict", "idle", "somethingNew", null).filter { posted(it).ended }, "only the host's own word for it is a stop")
+    }
+
+    @Test
+    fun `a finished push is shown only when chosen for its host or its session, and the other classes always are`() {
+        val host = FinishedChoices(HostChoices(byHost = mapOf("host-a" to true)))
+        val otherHost = FinishedChoices(HostChoices(byHost = mapOf("host-b" to true)))
+        val session = FinishedChoices(sessions = setOf("claude:/s1"))
+
+        assertFalse(PushDelivery.isWanted(posted("idle"), FinishedChoices(), viewing = null), "off by default")
+        assertFalse(PushDelivery.isWanted(posted("idle"), null, viewing = null), "a choice that cannot be read is no choice")
+        assertFalse(PushDelivery.isWanted(posted("idle"), otherHost, viewing = null))
+        assertTrue(PushDelivery.isWanted(posted("idle"), host, viewing = null))
+        assertTrue(PushDelivery.isWanted(posted("idle"), session, viewing = null))
+        assertFalse(PushDelivery.isWanted(posted("idle"), host, viewing = "claude:/s1"), "the session on screen")
+        assertTrue(PushDelivery.isWanted(posted("idle", uri = null), host, viewing = null))
+        listOf("needsInput", "verdict").forEach { kind ->
+            assertTrue(PushDelivery.isWanted(posted(kind), null, viewing = "claude:/s1"), kind)
+        }
+        val placeholder = assertNotNull(PushDelivery.decide(null, highPriority = true, urgency = "high"))
+        assertTrue(PushDelivery.isWanted(placeholder, FinishedChoices(), viewing = null), "an unreadable urgent message is still said")
+    }
+
+    @Test
+    fun `a stop ends only an ask that was pushed before it`() {
+        assertTrue(PushDelivery.endsAsk(posted("idle"), sentAt = 2_000, askSentAt = 1_000))
+        assertFalse(PushDelivery.endsAsk(posted("idle"), sentAt = 1_000, askSentAt = 2_000), "a stop held back until after a newer ask")
+        assertFalse(PushDelivery.endsAsk(posted("idle"), sentAt = 2_000, askSentAt = null), "no pushed ask is showing")
+        assertFalse(PushDelivery.endsAsk(posted("somethingNew"), sentAt = 2_000, askSentAt = 1_000))
+        assertFalse(PushDelivery.endsAsk(posted("verdict"), sentAt = 2_000, askSentAt = 1_000))
+    }
+
     @Test
     fun `trial opening finds the host whose key opens the message`() {
         val keys = linkedMapOf("a" to 1, "b" to 2, "c" to 3)
@@ -72,7 +122,7 @@ class PushDeliveryTest {
         assertTrue(n.title.endsWith("…"))
         assertEquals("a b c", n.body)
         assertNull(n.uri)
-        assertTrue(n.needsInput)
+        assertEquals(NotificationClass.NEEDS_YOU, n.cls)
         listOf("https://x/y", "push://vapid", "intent:#Intent;end", "file:///etc", "nouri", "", ":x", "a b:/c", "copilot:").forEach { assertFalse(PushNotice.isSessionUri(it), it) }
         listOf("copilot:/abc", "claude:/2f4c", "ahp-session:/s1", "agent-host+x:/y").forEach { assertTrue(PushNotice.isSessionUri(it), it) }
         assertNull(notice("not json"))

@@ -16,6 +16,7 @@ import dev.ahpclient.app.InteractionConsent
 import dev.ahpclient.app.MonitorCoordinator
 import dev.ahpclient.app.OnScreen
 import dev.ahpclient.app.ProEntitlement
+import dev.ahpclient.app.ResolvedNotices
 import dev.ahpclient.app.StoreBillingGateway
 import dev.ahpclient.app.WatchdogDecision
 import dev.ahpclient.app.isOnForLast
@@ -35,6 +36,7 @@ import dev.ahpclient.monitor.MonitorWatchdog
 import dev.ahpclient.monitor.NotificationFinishedSink
 import dev.ahpclient.monitor.NotificationInputNeededSink
 import dev.ahpclient.monitor.NotificationMonitorProblemSink
+import dev.ahpclient.monitor.SessionNotices
 import dev.ahpclient.security.AndroidSessionListCache
 import dev.ahpclient.direct.DirectHost
 import dev.ahpclient.push.AndroidPushKeyring
@@ -59,6 +61,7 @@ import dev.ahpclient.tunnel.DemoSocketOpener
 import java.io.File
 import dev.ahpclient.state.ConnState
 import dev.ahpclient.state.DirectHostConnector
+import dev.ahpclient.state.FinishedChoices
 import dev.ahpclient.state.HostSession
 import dev.ahpclient.state.InteractResult
 import dev.ahpclient.state.TunnelHostConnector
@@ -203,7 +206,7 @@ class AppContainer(context: Context) {
             // Leaving on purpose ends monitoring, so the periodic check has nothing left to remind the person of.
             afterSignOut = { monitorSettings.clear() },
             sessionCache = sessionList,
-            directStore = PrefsDirectHostStore(prefs),
+            directStore = directHosts,
             directVault = directVault,
             directSessions = DirectSessionFactory { host, token, consent ->
                 HostSession(
@@ -291,6 +294,22 @@ class AppContainer(context: Context) {
         }
     }
 
+    /** What the push service needs beside a message: what to hear of when it finishes, and the name of the host it came from. */
+    class PushContext(val finished: FinishedChoices, val place: String?)
+
+    /**
+     * The name is known for a connected host and for one added by address, whose names are saved. A tunnel host's is not kept on the phone, so
+     * with the app closed a push from one names no place.
+     */
+    suspend fun pushContext(hostId: String?): PushContext {
+        val place = hostId?.let { id ->
+            // A process started just for the message has connected to nothing, and need not build the controller to say so.
+            val connected = if (started.get()) controller.connectedHosts.value.firstOrNull { it.host.id == id }?.host?.name else null
+            connected ?: directHosts.load().firstOrNull { it.id == id }?.name
+        }
+        return PushContext(finishedWatch.watch.first(), place)
+    }
+
     /** The FCM token changed: live hosts with Notifications on register it now. */
     fun pushTokenChanged() {
         appScope.launch { push.tokenChanged(controller.connectedHosts.value) }
@@ -318,6 +337,8 @@ class AppContainer(context: Context) {
 
     /** The session list kept encrypted between runs, so a cold start has something to show. One instance: every session writes it and sign-out wipes it. */
     private val sessionList by lazy { AndroidSessionListCache.create(appContext) }
+
+    private val directHosts by lazy { PrefsDirectHostStore(prefs) }
 
     private val monitorSettings by lazy { PrefsMonitorSettings(prefs) }
 
@@ -354,7 +375,7 @@ class AppContainer(context: Context) {
             sink = NotificationInputNeededSink(appContext, canDecide = { controller.interactionAllowed.value }),
             scope = appScope,
             // The session on screen is never alerted about, but only while the app is in front: pressing Home with it open is not looking.
-            finished = FinishedAlerts(finishedWatch, NotificationFinishedSink(appContext), viewing = { OnScreen.session(inForeground, controller.state.value) }),
+            finished = FinishedAlerts(finishedWatch, NotificationFinishedSink(appContext), viewing = ::sessionOnScreen),
             problems = monitorProblems,
             entitled = pro.unlocked,
             lastHost = lastHost,
@@ -364,6 +385,9 @@ class AppContainer(context: Context) {
     /** Set by the activity as it comes to the front and leaves it. */
     @Volatile
     var inForeground = false
+
+    /** The session the person is looking at; null with the app not in front. */
+    fun sessionOnScreen(): String? = if (inForeground) OnScreen.session(true, controller.state.value) else null
 
     fun setWatchAll(hostId: String, on: Boolean) {
         appScope.launch { monitor.setWatchAll(hostId, on) }
@@ -462,6 +486,7 @@ class AppContainer(context: Context) {
             controller.start()
             push.attach(controller.connectedHosts)
             monitor.start()
+            appScope.launch { ResolvedNotices(SessionNotices(appContext)).run(controller.connectedHosts) }
             if (!debuggable && !githubBuild) {
                 // Reconcile any existing, newly completed, or refunded Google Play Pro purchase on cold start.
                 // Skipped in the GitHub flavor: Pro is included there and there is no Play purchase to reconcile.
