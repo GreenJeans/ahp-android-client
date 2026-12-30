@@ -140,6 +140,13 @@ class SessionListModelTest {
         assertTrue(search("Session A").rows.isEmpty())
         assertEquals(1, search("Session A", showArchived = true).rows.size)
     }
+
+    @Test
+    fun `a search that the archive filter hides is still found, apart from the rows`() {
+        assertEquals(listOf("Session A"), search("Session A").foundOutsideFilter.map { it.title })
+        assertTrue(search("Session A").foundOutsideFilter.single().isArchived)
+        assertTrue(search("Session A", showArchived = true).foundOutsideFilter.isEmpty(), "it is in the rows then, not in both")
+    }
 }
 
 class RelativeTimeTest {

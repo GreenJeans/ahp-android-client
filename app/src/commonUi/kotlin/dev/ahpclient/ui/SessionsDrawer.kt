@@ -522,7 +522,24 @@ private fun SessionList(
                 }
             }
         }
-        if (model.rows.isEmpty()) {
+        val sessionRow: @Composable (SessionRow) -> Unit = { row ->
+            val subChatsExpanded = row.key !in collapsedSubChats
+            SessionRowItem(
+                row = row,
+                selected = row.resource == selected,
+                selectedChat = if (row.resource == selected) selectedChat else null,
+                watched = row.resource in watched,
+                condensed = condensed,
+                showHostCondensed = model.showHost,
+                subChatsExpanded = subChatsExpanded,
+                onToggleSubChats = {
+                    collapsedSubChats = if (row.key in collapsedSubChats) collapsedSubChats - row.key else collapsedSubChats + row.key
+                },
+                onOpen = { onOpen(row.hostId, row.resource) },
+                onOpenSubChat = { chatUri -> onOpenSubChat(row.hostId, row.resource, chatUri) },
+            )
+        }
+        if (model.rows.isEmpty() && model.foundOutsideFilter.isEmpty()) {
             item(key = "empty") {
                 if (waitingOnly) {
                     Text(
@@ -551,23 +568,22 @@ private fun SessionList(
                         )
                     }
                 }
-                items(group.rows, key = { "${group.key}:${it.key}" }) { row ->
-                    val subChatsExpanded = row.key !in collapsedSubChats
-                    SessionRowItem(
-                        row = row,
-                        selected = row.resource == selected,
-                        selectedChat = if (row.resource == selected) selectedChat else null,
-                        watched = row.resource in watched,
-                        condensed = condensed,
-                        showHostCondensed = model.showHost,
-                        subChatsExpanded = subChatsExpanded,
-                        onToggleSubChats = {
-                            collapsedSubChats = if (row.key in collapsedSubChats) collapsedSubChats - row.key else collapsedSubChats + row.key
-                        },
-                        onOpen = { onOpen(row.hostId, row.resource) },
-                        onOpenSubChat = { chatUri -> onOpenSubChat(row.hostId, row.resource, chatUri) },
+                items(group.rows, key = { "${group.key}:${it.key}" }) { row -> sessionRow(row) }
+            }
+            // A search covers every session the host listed: what the filters keep out is shown apart, not reported as missing.
+            if (model.foundOutsideFilter.isNotEmpty()) {
+                item(key = "outside_filter_header") {
+                    Text(
+                        SessionListModel.OUTSIDE_FILTER,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(start = 20.dp, end = 16.dp, top = 10.dp, bottom = 4.dp)
+                            .semantics { heading() }
+                            .testTag("outside_filter_header"),
                     )
                 }
+                items(model.foundOutsideFilter, key = { "outside_filter:${it.key}" }) { row -> sessionRow(row) }
             }
         }
         item(key = "end") { Spacer(Modifier.navigationBarsPadding().height(16.dp)) }

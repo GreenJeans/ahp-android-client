@@ -158,6 +158,12 @@ data class Transcript(
     val backgroundWork: List<BackgroundWorkView> = emptyList(),
     /** Canvases referenced by this chat. */
     val canvases: List<CanvasView> = emptyList(),
+    /**
+     * Where the host says "now" starts: the index in [items] of the running turn's first row, which is [items]' size while that turn has
+     * no row yet. It is the boundary between `ChatState.turns` (finished) and `ChatState.activeTurn` (running), never a time compared with
+     * this phone's clock. Null when no turn runs, and when the running turn is all there is, so there is nothing before it to set it apart from.
+     */
+    val nowIndex: Int? = null,
 ) {
     /** The turn that is running has stopped for the person: a call waiting to be approved or signed in, or a question to answer. Nothing is being worked on then. */
     val waitingOnYou: Boolean
@@ -196,6 +202,7 @@ data class Transcript(
                     )
                 }
             }
+            val settledRows = items.size
             chat.activeTurn?.let { active ->
                 val prevId = chat.turns.lastOrNull()?.id
                 addTurn(items, keys, active.id, active.message, active.responseParts, live = true, turnIndex = chat.turns.size, previousTurnId = prevId, turnsFromHereCount = 1)
@@ -217,6 +224,7 @@ data class Transcript(
                 usage = HostExtras.chatUsage(chat),
                 backgroundWork = backgroundWorkOf(chat),
                 canvases = canvasesOf(chat),
+                nowIndex = settledRows.takeIf { chat.activeTurn != null && (it > 0 || chat.turnsNextCursor != null) },
             )
         }
 

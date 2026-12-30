@@ -689,6 +689,32 @@ class ChatScreenTest {
         assertTrue("the working row is below the newest message", rule.onNodeWithTag("row_working").fetchSemanticsNode().positionInRoot.y > y("message 2"))
     }
 
+    private fun askedWhileRunning() =
+        Transcript("Fix the build", ActivityState.IN_PROGRESS, null, rows(1..2), hasOlder = false, running = true, activeTurnId = "t2", nowIndex = 1)
+
+    @Test
+    fun aLineMarkedNowSeparatesTheRunningTurnFromWhatIsFinished() {
+        show(askedWhileRunning())
+
+        rule.onNodeWithTag("now_label", useUnmergedTree = true).assertTextEquals("Now")
+        val line = rule.onNodeWithTag("row_now").fetchSemanticsNode().positionInRoot.y
+        assertTrue("the line is between the two messages", y("message 1") < line && line < y("message 2"))
+    }
+
+    @Test
+    fun theLineDoesNotSayNowWhileTheHostIsNotBeingHeardFrom() {
+        show(askedWhileRunning(), connection = ConnState.WaitingForNetwork)
+
+        rule.onNodeWithTag("now_label", useUnmergedTree = true).assertTextEquals("Running when last seen")
+    }
+
+    @Test
+    fun withNothingRunningThereIsNoNowLine() {
+        show(transcript(rows(1..2)))
+
+        rule.onAllNodesWithTag("row_now").assertCountEquals(0)
+    }
+
     @Test
     fun withNoActivityTheWorkingRowStillSaysWorking() {
         show(transcript(rows(1..2), running = true))
