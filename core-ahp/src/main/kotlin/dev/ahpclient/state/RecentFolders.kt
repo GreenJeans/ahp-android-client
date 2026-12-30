@@ -33,13 +33,16 @@ object RecentFolders {
         RegexOption.IGNORE_CASE,
     )
 
-    fun from(sessions: List<SessionSummary>, missing: Set<String> = emptySet()): List<String> {
+    fun from(sessions: List<SessionSummary>, missing: Set<String> = emptySet()): List<String> =
+        bySession(sessions, missing).flatMap { (_, folders) -> folders }.distinct()
+
+    /** Each session with the folders it gives, most recently used session first. */
+    internal fun bySession(sessions: List<SessionSummary>, missing: Set<String>): List<Pair<SessionSummary, List<String>>> {
         val missingKeys = if (missing.isEmpty()) emptySet() else missing.mapTo(HashSet()) { key(it) }
         return sessions
             .withIndex()
-            .sortedWith(compareByDescending<IndexedValue<SessionSummary>> { modified(it.value) }.thenBy { it.index })
-            .flatMap { (_, session) -> foldersForSession(session, missingKeys) }
-            .distinct()
+            .sortedWith(compareByDescending<IndexedValue<SessionSummary>> { readTime(it.value.modifiedAt) }.thenBy { it.index })
+            .map { (_, session) -> session to foldersForSession(session, missingKeys) }
     }
 
     private fun foldersForSession(session: SessionSummary, missingKeys: Set<String>): List<String> {
@@ -70,9 +73,9 @@ object RecentFolders {
         isLocalFolder(uri) && !isHostInternal(uri) && !isTemporary(uri) && !isWorkingCopy(uri, null)
 
     /** An unreadable time sorts last, so a session with a broken stamp never leads the list. */
-    private fun modified(session: SessionSummary): Instant =
+    internal fun readTime(iso: String): Instant =
         try {
-            parseInstant(session.modifiedAt)
+            parseInstant(iso)
         } catch (_: DateTimeException) {
             INSTANT_EPOCH
         }
