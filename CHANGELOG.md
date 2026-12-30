@@ -7,6 +7,7 @@
 
 ### Fixed
 - **An account with no tunnels no longer breaks the Hosts list.** The Dev Tunnels service answers an empty estate with an empty object (no tunnel list at all); discovery read that as a malformed response and showed the raw error under "Other hosts". A missing tunnel list now reads as no tunnels.
+- **HTTP answers are read where they arrive.** A call used to hand the open response back to whoever asked, so reading the body could land on Android's main thread. The body is now read and closed on the HTTP client's own thread, and only the finished result crosses over — a transport call is safe from any thread, as the interface now states.
 
 ### Settings grouped by task; notification switches on the host
 - Settings is now five groups: **Notifications, Accounts, Appearance, Interaction, About, legal and Pro**. Each setting is in one place only.
