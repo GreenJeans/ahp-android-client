@@ -46,7 +46,7 @@ internal fun HostAlertControls(
     ) {
         if (push != null) PushToggle(push, onPush, onCopyText, lastPush = lastPush)
         MonitorToggle(monitoring, notificationsAllowed, onMonitor, proUnlocked = proUnlocked, shown = shown)
-        FinishedAllToggle(finishedAll, monitoring, onFinishedAll, proUnlocked = proUnlocked)
+        FinishedAllToggle(finishedAll, heard = monitoring || push?.checked == true, onFinishedAll, proUnlocked = proUnlocked)
     }
 }
 
@@ -81,10 +81,10 @@ internal fun MonitorToggle(enabled: Boolean, notificationsAllowed: Boolean, onCh
 
 /**
  * Whether to be told when any session of the host finishes, not only the ones picked with the bell in a session's menu. The alerts come
- * only while background monitoring is on, and the words under the switch say so when it is not.
+ * from background monitoring or from the host's push, and the words under the switch say so when both are off ([heard] is false).
  */
 @Composable
-internal fun FinishedAllToggle(on: Boolean, monitoring: Boolean, onChange: (Boolean) -> Unit, proUnlocked: Boolean = true) {
+internal fun FinishedAllToggle(on: Boolean, heard: Boolean, onChange: (Boolean) -> Unit, proUnlocked: Boolean = true) {
     Column(modifier = Modifier.fillMaxWidth().testTag("finished_all_section")) {
         Row(
             modifier = Modifier
@@ -99,9 +99,9 @@ internal fun FinishedAllToggle(on: Boolean, monitoring: Boolean, onChange: (Bool
             Switch(checked = on, onCheckedChange = null, enabled = proUnlocked)
         }
         Text(
-            HostAlertText.finishedAll(on, monitoring, proUnlocked),
+            HostAlertText.finishedAll(on, heard, proUnlocked),
             style = MaterialTheme.typography.bodyMedium,
-            color = if (on && !monitoring) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (on && !heard) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.testTag("finished_all_hint"),
         )
     }

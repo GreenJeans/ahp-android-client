@@ -9,6 +9,15 @@
 - While a turn runs, a line marked **"Now"** separates it from everything already finished. Its place is the host's own: between the chat's finished turns and its running one. No clock is involved. When nothing is running there is no line, and none when the running turn is the whole chat.
 - While the host is not being heard from (offline, reconnecting, or a kept copy is shown) the line says "Running when last seen" instead.
 
+### Three classes of notification (Android)
+- Session notifications are now three channels in the phone's settings: **Needs you**, **Verdict** and **Finished**. "Sessions that need input" is now Needs you and "Finished sessions" is now Finished; what you set for either on the phone is kept.
+- **Finished is silent, and several are grouped into one line.** If you changed that channel's settings on the phone, Android keeps yours, sound included.
+- **Finished is off until you choose it, for pushes too.** A host with "Notifications from this host" on used to push every finished or failed session; now it does only with "Alert when any session finishes" on for the host, or "Alert when done" for the session. Those alerts no longer need Monitor in background when the host's push is on.
+- **Needs you** names the kind of ask and the host ("Needs you: approval on dev-box").
+- **The lock screen shows the class and the host only**, never a title, a question or the status of a reply.
+- **A notification clears itself when its subject is resolved elsewhere**, one that came by push included: as soon as the app is connected to the host and sees it. An ask that comes both by push and from monitoring buzzes once.
+- **Verdict** is ready for hosts that push one; none does yet.
+
 ### Recent setups on the New session page
 - Under the choices, New session lists the agent and folder pairs used most recently on the connected hosts, naming the host when there is more than one. Picking one fills in the choices above; it starts nothing. They come from the session lists the app already has, so nothing more is asked of a host, and with none the page says so. The rest of the page is unchanged.
 

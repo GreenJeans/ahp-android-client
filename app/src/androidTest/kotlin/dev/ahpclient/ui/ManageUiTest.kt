@@ -230,7 +230,7 @@ class ManageUiTest {
     @Test
     fun choosingItAsksForTheSessionAndWarnsWhenMonitoringIsOff() {
         val chosen = mutableListOf<Pair<String, Boolean>>()
-        showAlertMenu(FinishedAlertsUi(monitoring = false, onSession = { s, on -> chosen += s to on }))
+        showAlertMenu(FinishedAlertsUi(heard = false, onSession = { s, on -> chosen += s to on }))
         openMenu()
 
         rule.onNodeWithTag("toggle_alert").performClick()
@@ -242,7 +242,7 @@ class ManageUiTest {
     @Test
     fun choosingItWithMonitoringOnSaysNothingMore() {
         val chosen = mutableListOf<Pair<String, Boolean>>()
-        showAlertMenu(FinishedAlertsUi(monitoring = true, onSession = { s, on -> chosen += s to on }))
+        showAlertMenu(FinishedAlertsUi(heard = true, onSession = { s, on -> chosen += s to on }))
         openMenu()
 
         rule.onNodeWithTag("toggle_alert").performClick()
@@ -254,7 +254,7 @@ class ManageUiTest {
     @Test
     fun aSessionAlreadyChosenIsOnAndTheItemTurnsItOffWithoutAWarning() {
         val chosen = mutableListOf<Pair<String, Boolean>>()
-        showAlertMenu(FinishedAlertsUi(FinishedWatch(sessions = setOf(uri)), monitoring = false, onSession = { s, on -> chosen += s to on }))
+        showAlertMenu(FinishedAlertsUi(FinishedWatch(sessions = setOf(uri)), heard = false, onSession = { s, on -> chosen += s to on }))
         openMenu()
 
         rule.onNodeWithTag("toggle_alert").assert(hasState("On")).performClick()

@@ -20,6 +20,9 @@ import dev.ahpclient.state.NotificationDecisions
 import dev.ahpclient.state.FinishedSession
 import dev.ahpclient.state.FinishedText
 import dev.ahpclient.state.InputNeeded
+import dev.ahpclient.state.NotificationClass
+import dev.ahpclient.state.NotificationText
+import dev.ahpclient.state.OneBuzz
 import dev.ahpclient.state.QuestionTarget
 
 /** The extra that carries the session a notification points at. The app only opens it if the host lists that session. */
@@ -37,11 +40,20 @@ const val EXTRA_PUSH_SECRET = "dev.ahpclient.extra.PUSH_SECRET"
 /** The extra that asks the activity to return to the inbox rather than staying on an open session. */
 const val EXTRA_OPEN_INBOX = "dev.ahpclient.extra.OPEN_INBOX"
 
+/**
+ * The app's channels: one for each [NotificationClass], and the two monitoring needs for itself. "Finished" used to make a sound. Creating a
+ * channel again with a lower importance makes it silent on a phone where the person has changed nothing about it; where they have, Android
+ * keeps what they set.
+ */
 object MonitorChannels {
     const val MONITOR = "monitor"
-    const val INPUT_NEEDED = "input_needed"
-    const val FINISHED = "finished"
     const val PROBLEM = "monitor_problem"
+
+    private fun importanceOf(cls: NotificationClass): Int = when (cls) {
+        NotificationClass.NEEDS_YOU -> NotificationManager.IMPORTANCE_HIGH
+        NotificationClass.VERDICT -> NotificationManager.IMPORTANCE_DEFAULT
+        NotificationClass.FINISHED -> NotificationManager.IMPORTANCE_LOW
+    }
 
     fun ensure(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -50,16 +62,9 @@ object MonitorChannels {
                 description = "Shown while the app keeps watching your sessions with the screen off."
             },
         )
-        manager.createNotificationChannel(
-            NotificationChannel(INPUT_NEEDED, "Sessions that need input", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "A session is waiting for your answer or approval in VS Code."
-            },
-        )
-        manager.createNotificationChannel(
-            NotificationChannel(FINISHED, "Finished sessions", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "A session you chose to watch has stopped working."
-            },
-        )
+        NotificationClass.entries.forEach { cls ->
+            manager.createNotificationChannel(NotificationChannel(cls.channelId, cls.label, importanceOf(cls)).apply { description = cls.description })
+        }
         manager.createNotificationChannel(
             NotificationChannel(PROBLEM, "Monitoring problems", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "Background monitoring stopped, or could not start. Tap to open the app and resume it."
@@ -109,9 +114,10 @@ class NotificationMonitorProblemSink(private val context: Context) : MonitorProb
 
 /**
  * One notification per session that starts waiting on the user, posted by tag so it can be replaced or cleared when the
- * question goes away. The body is what the session is waiting for (the question, or the tool to approve) with the session
- * title beside it; when that could not be read in time it is the title alone. Both can be sensitive, so a phone set to hide
- * sensitive content shows only that something needs input.
+ * question goes away. The title names what kind of ask it is and the host it is on. The body is what the session is waiting for (the
+ * question, or the tool to approve) with the session title beside it; when that could not be read in time it is the title alone. Both
+ * can be sensitive, so a phone set to hide sensitive content shows only the class and the host. When a push for the same ask came just
+ * before, this takes its place without a second buzz.
  *
  * When what it waits for is one tool call and the app may act for the user ([canDecide]), the notification also has a button to refuse it, or
  * for a single free-text question a field to answer it. It never offers an approval, which is made in the app ([NotificationDecisions]
@@ -124,6 +130,7 @@ class NotificationInputNeededSink(
     private val canDecide: () -> Boolean = { false },
 ) : InputNeededSink {
     private val manager = context.getSystemService(NotificationManager::class.java)
+    private val notices = SessionNotices(context)
 
     override fun post(request: InputNeeded) {
         MonitorChannels.ensure(context)
@@ -135,17 +142,15 @@ class NotificationInputNeededSink(
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val lockScreen = Notification.Builder(context, MonitorChannels.INPUT_NEEDED)
+        val pushed = notices.shownAt(NotificationClass.NEEDS_YOU, request.resource, byPush = true)
+        val builder = Notification.Builder(context, NotificationClass.NEEDS_YOU.channelId)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("A session needs your input")
-        val builder = Notification.Builder(context, MonitorChannels.INPUT_NEEDED)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Needs your input")
+            .setContentTitle(NotificationText.needsYou(request))
             .setContentText(request.detail ?: request.title)
             .setContentIntent(open)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(OneBuzz.sameAsk(pushed, System.currentTimeMillis()))
             .setCategory(Notification.CATEGORY_MESSAGE)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
         request.detail?.let { detail ->
             builder.setSubText(request.title).setStyle(Notification.BigTextStyle().bigText(NotificationDecisions.body(request) ?: detail))
         }
@@ -153,26 +158,23 @@ class NotificationInputNeededSink(
             request.approval?.let { target ->
                 NotificationDecisions.refusal(request)?.let { builder.addAction(refusalAction(request.resource, target, it)) }
             }
-            NotificationDecisions.answer(request)?.let { builder.addAction(answerAction(request.resource, it)) }
+            NotificationDecisions.answer(request)?.let { builder.addAction(answerAction(request.resource, it, request.place)) }
         }
-        builder.setPublicVersion(lockScreen.build())
-        manager.notify(request.resource, NOTIFICATION_ID, builder.build())
+        notices.post(NotificationClass.NEEDS_YOU, request.resource, request.place, builder)
     }
 
-    override fun clear(resource: String) {
-        manager.cancel(resource, NOTIFICATION_ID)
-    }
+    override fun clear(resource: String) = notices.clear(NotificationClass.NEEDS_YOU, resource)
 
     /**
      * Replaces the notification after an inline reply is sent with [status] ("Sent", or why it could not be sent), so the
      * system's sending spinner stops. It keeps the session's tag and id, so when the host's echo clears the waiting state the
-     * notification is removed as usual.
+     * notification is removed as usual. A locked phone shows the class and [place] only, not the status.
      */
-    fun postReplyStatus(resource: String, status: String) {
+    fun postReplyStatus(resource: String, status: String, place: String? = null) {
         MonitorChannels.ensure(context)
         // Some Android notification services keep the original content text when a post is replaced under the same tag/id.
         // Cancel first so the status is observable immediately and the reply affordance cannot remain on the old notification.
-        manager.cancel(resource, NOTIFICATION_ID)
+        manager.cancel(resource, NotificationClass.NEEDS_YOU.notificationId)
         val open = PendingIntent.getActivity(
             context,
             resource.hashCode(),
@@ -181,35 +183,29 @@ class NotificationInputNeededSink(
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val lockScreen = Notification.Builder(context, MonitorChannels.INPUT_NEEDED)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("A session needs your input")
-            .setContentText(status)
-            .build()
-        manager.notify(
+        notices.post(
+            NotificationClass.NEEDS_YOU,
             resource,
-            NOTIFICATION_ID,
-            Notification.Builder(context, MonitorChannels.INPUT_NEEDED)
+            place,
+            Notification.Builder(context, NotificationClass.NEEDS_YOU.channelId)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("Needs your input")
+                .setContentTitle(NotificationText.lockScreen(NotificationClass.NEEDS_YOU, place))
                 .setContentText(status)
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
-                .setCategory(Notification.CATEGORY_MESSAGE)
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setPublicVersion(lockScreen)
-                .build(),
+                .setCategory(Notification.CATEGORY_MESSAGE),
         )
     }
 
-    private fun answerAction(resource: String, target: QuestionTarget): Notification.Action {
+    private fun answerAction(resource: String, target: QuestionTarget, place: String?): Notification.Action {
         val icon = Icon.createWithResource(context, R.drawable.ic_notification)
         val intent = Intent(context, AnswerReceiver::class.java)
             .setAction(ACTION_ANSWER_QUESTION)
             .putExtra(EXTRA_SESSION_URI, resource)
             .putExtra(EXTRA_CHAT_URI, target.chat)
             .putExtra(EXTRA_REQUEST_ID, target.requestId)
+            .putExtra(EXTRA_HOST_NAME, place)
             .setData(
                 Uri.Builder()
                     .scheme("ahp-decision")
@@ -260,21 +256,16 @@ class NotificationInputNeededSink(
                     .apply { if (optionId != null) appendQueryParameter("option", optionId) }
                     .build(),
             )
-
-    // Internal so a push for the same session posts under the same tag and id, and the two replace each other.
-    internal companion object {
-        const val NOTIFICATION_ID = 1
-    }
 }
 
 /**
  * One notification per session that has stopped working, posted by tag so it is replaced if the session finishes again and can
- * be taken away when it starts working. The title is the session's and the text says the result and how long it took; both can be
- * sensitive, so the lock-screen version says only that a session finished. Tapping it opens the session. There are no buttons:
- * nothing here is waiting on a decision.
+ * be taken away when it starts working. They are silent, and several are grouped into one line ([SessionNotices]). The title is the
+ * session's and the text says the result and how long it took; both can be sensitive, so the lock-screen version says only the class and
+ * the host. Tapping it opens the session. There are no buttons: nothing here is waiting on a decision.
  */
 class NotificationFinishedSink(private val context: Context) : FinishedSink {
-    private val manager = context.getSystemService(NotificationManager::class.java)
+    private val notices = SessionNotices(context)
 
     override fun post(finished: FinishedSession) {
         MonitorChannels.ensure(context)
@@ -286,33 +277,20 @@ class NotificationFinishedSink(private val context: Context) : FinishedSink {
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val lockScreen = Notification.Builder(context, MonitorChannels.FINISHED)
+        val builder = Notification.Builder(context, NotificationClass.FINISHED.channelId)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(FinishedText.PUBLIC_TITLE)
-            .build()
-        manager.notify(
-            finished.resource,
-            NOTIFICATION_ID,
-            Notification.Builder(context, MonitorChannels.FINISHED)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(finished.title.take(MAX_TITLE))
-                .setContentText(FinishedText.detail(finished))
-                .setContentIntent(open)
-                .setAutoCancel(true)
-                .setCategory(Notification.CATEGORY_STATUS)
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setPublicVersion(lockScreen)
-                .build(),
-        )
+            .setContentTitle(finished.title.take(MAX_TITLE))
+            .setContentText(FinishedText.detail(finished))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_STATUS)
+        NotificationText.place(finished.place)?.let { builder.setSubText(it) }
+        notices.post(NotificationClass.FINISHED, finished.resource, finished.place, builder)
     }
 
-    override fun clear(resource: String) {
-        manager.cancel(resource, NOTIFICATION_ID)
-    }
+    override fun clear(resource: String) = notices.clear(NotificationClass.FINISHED, resource)
 
-    internal companion object {
-        /** Not the id of the "needs input" notification of the same session, so the two live side by side. */
-        const val NOTIFICATION_ID = 2
+    private companion object {
         const val MAX_TITLE = 120
     }
 }

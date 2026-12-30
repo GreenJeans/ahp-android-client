@@ -498,7 +498,7 @@ class AccessibilityTest {
             AhpTheme {
                 SessionScreen(
                     twoChatSession, null, ConnState.Online, now, {}, shownChat = "ahp-chat://default/y", sessionUri = "ahp-session:/s",
-                    alerts = FinishedAlertsUi(watch, monitoring = true),
+                    alerts = FinishedAlertsUi(watch, heard = true),
                 ) {}
             }
         }

@@ -3,6 +3,7 @@ package dev.ahpclient.push
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import dev.ahpclient.AhpApp
+import dev.ahpclient.AppContainer
 import dev.ahpclient.platform.instantNow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -12,7 +13,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * base64url, beside the relay's copies of its `ttl`, `urgency` and `topic`. It is tried with each host's keys; the host whose keys open it is
  * the one it came from, and only a session on that host is ever opened from it. Every high-priority message ends in a notification: one that
  * cannot be opened or read is the fixed placeholder, with nothing of the message in it, except when the phone holds no push keys at all
- * (Notifications are off everywhere): then it is dropped. Nothing here throws out of the service.
+ * (Notifications are off everywhere), or the message is a finished session the person did not ask to hear of (that class is off until
+ * chosen): then it is dropped. Nothing here throws out of the service.
  */
 class HostlineMessagingService : FirebaseMessagingService() {
     private val container get() = (application as AhpApp).container
@@ -33,11 +35,23 @@ class HostlineMessagingService : FirebaseMessagingService() {
             PushDelivery.decide(null, high, urgency)
         }
         try {
-            if (post != null) PushNotifier(this, container.pushIntentSecret).post(post)
+            if (post != null) {
+                val notifier = PushNotifier(this, container.pushIntentSecret)
+                val context = pushContext(post.hostId)
+                if (PushDelivery.isWanted(post, context?.finished, container.sessionOnScreen())) notifier.post(post, context?.place, message.sentTime)
+                notifier.settle(post, message.sentTime)
+            }
         } catch (_: RuntimeException) {
             // A notification the system refused (blocked channel, a bad tag): nothing more can be shown from here.
         }
         from?.let(::recordArrival)
+    }
+
+    /** Null when it could not be read in time, or at all: a session that needs the person is still told of, without the place. */
+    private fun pushContext(hostId: String?): AppContainer.PushContext? = try {
+        runBlocking { withTimeoutOrNull(CONTEXT_TIMEOUT_MS) { container.pushContext(hostId) } }
+    } catch (_: Exception) {
+        null
     }
 
     /** The path from [hostId] works: said on its card. After the notification, which matters more, and never at its cost. */
@@ -56,6 +70,7 @@ class HostlineMessagingService : FirebaseMessagingService() {
 
     private companion object {
         const val KEYS_TIMEOUT_MS = 5_000L
+        const val CONTEXT_TIMEOUT_MS = 1_000L
         const val RECORD_TIMEOUT_MS = 1_000L
     }
 }

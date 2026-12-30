@@ -395,6 +395,8 @@ class MonitorCoordinatorTest {
         val alert = rig.sink.posted.single()
         assertEquals("Session C", alert.title)
         assertEquals("Which season do you prefer?", alert.detail)
+        assertEquals("question", alert.shape)
+        assertEquals("dev-box", alert.place)
         assertEquals(listOf(SESSION_C), rig.channels("subscribe").filter { it == SESSION_C })
         assertEquals(listOf(SESSION_C), rig.channels("unsubscribe"))
     }
@@ -431,6 +433,7 @@ class MonitorCoordinatorTest {
 
         val alert = rig.sink.posted.single()
         assertEquals(ApprovalTarget(CHAT_A, "tc"), alert.approval)
+        assertEquals("approval", alert.shape)
         assertEquals("Run command: Run the tests", alert.detail)
         assertEquals(listOf(SESSION_C), rig.channels("unsubscribe"), "reading it is still one subscribe and one unsubscribe, in the read tier")
     }
@@ -449,6 +452,7 @@ class MonitorCoordinatorTest {
 
         val alert = rig.sink.posted.single()
         assertEquals("2 approvals waiting. First: Run command: Run the first. Open the app to decide.", alert.detail)
+        assertEquals("2 approvals", alert.shape)
         assertNull(alert.approval, "which call a button would decide is not clear, so there are none")
     }
 
@@ -548,6 +552,7 @@ class MonitorCoordinatorTest {
 
         assertEquals(listOf("Session D"), sink.posted.map { it.title })
         assertEquals(false, sink.posted.single().failed)
+        assertEquals("dev-box", sink.posted.single().place)
     }
 
     @Test

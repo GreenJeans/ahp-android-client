@@ -20,6 +20,7 @@ const val EXTRA_TOOL_CALL_ID = "dev.ahpclient.extra.TOOL_CALL_ID"
 const val EXTRA_OPTION_ID = "dev.ahpclient.extra.OPTION_ID"
 const val ACTION_DENY_TOOL_CALL = "dev.ahpclient.action.DENY_TOOL_CALL"
 const val EXTRA_REQUEST_ID = "dev.ahpclient.extra.REQUEST_ID"
+const val EXTRA_HOST_NAME = "dev.ahpclient.extra.HOST_NAME"
 const val KEY_TEXT_REPLY = "dev.ahpclient.extra.TEXT_REPLY"
 const val ACTION_ANSWER_QUESTION = "dev.ahpclient.action.ANSWER_QUESTION"
 
@@ -69,7 +70,7 @@ class AnswerReceiver : BroadcastReceiver() {
         val finish = { if (finished.compareAndSet(false, true)) pending.finish() }
         Handler(Looper.getMainLooper()).postDelayed(finish, RECEIVER_BUDGET_MS)
         (app as AhpApp).container.answerFromNotification(chat, requestId, text) { result ->
-            NotificationInputNeededSink(app).postReplyStatus(session, InteractMessages.describeAnswer(result))
+            NotificationInputNeededSink(app).postReplyStatus(session, InteractMessages.describeAnswer(result), intent.getStringExtra(EXTRA_HOST_NAME))
             finish()
         }
     }

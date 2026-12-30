@@ -172,10 +172,17 @@ class SettingsGroupsUiTest {
     }
 
     @Test
-    fun theFinishedAlertSaysItNeedsMonitoringWhenThatIsOff() {
+    fun theFinishedAlertSaysItNeedsMonitoringOrPushWhenBothAreOff() {
         show { HostAlertControls(monitoring = false, {}, finishedAll = true, {}) }
 
         rule.onNodeWithTag("finished_all_hint").performScrollTo().assertTextContains("needs Monitor in background", substring = true)
+    }
+
+    @Test
+    fun theFinishedAlertIsHeardByPushAlone() {
+        show { HostAlertControls(monitoring = false, {}, finishedAll = true, {}, push = pushOn) }
+
+        rule.onNodeWithTag("finished_all_hint").performScrollTo().assertTextContains("told when a session stops", substring = true)
     }
 
     @Test

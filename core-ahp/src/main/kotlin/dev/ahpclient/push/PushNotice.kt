@@ -1,5 +1,6 @@
 package dev.ahpclient.push
 
+import dev.ahpclient.state.NotificationClass
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -8,8 +9,9 @@ import kotlinx.serialization.json.contentOrNull
 /**
  * What one opened push message says, as `@ahpd/push` 0.16 writes it: `{ title, body, data: { uri, kind } }`. Title and body are clamped for the
  * notification shade; [uri] is kept only when it looks like a session address, and is opened later only if the host it came from lists it.
+ * [ended] is set only when the host said in so many words that the session stopped, not for a kind this app does not know.
  */
-data class PushNotice(val title: String, val body: String, val uri: String?, val needsInput: Boolean) {
+data class PushNotice(val title: String, val body: String, val uri: String?, val cls: NotificationClass, val ended: Boolean = false) {
     companion object {
         /** As a finished-session notification's title is clamped. */
         const val MAX_TITLE = 120
@@ -19,8 +21,14 @@ data class PushNotice(val title: String, val body: String, val uri: String?, val
         /** What is shown when a message cannot be opened or read: fixed words, never anything of the message. */
         const val PLACEHOLDER_TITLE = "Hostline: a session needs you"
 
-        /** `kind` for a session that needs a person; `idle` is one that completed or failed. */
+        /** `kind` for a session that needs a person. */
         const val KIND_NEEDS_INPUT = "needsInput"
+
+        /** `kind` for a session that completed or failed. */
+        const val KIND_IDLE = "idle"
+
+        /** `kind` for a sitting's verdict. No host sends it yet (`@ahpd/push` 0.16 writes the two above), so this word is this app's proposal. */
+        const val KIND_VERDICT = "verdict"
 
         private val json = Json { ignoreUnknownKeys = true }
 
@@ -36,7 +44,14 @@ data class PushNotice(val title: String, val body: String, val uri: String?, val
             val data = obj["data"] as? JsonObject
             val uri = text(data?.get("uri"))?.takeIf(::isSessionUri)
             val kind = text(data?.get("kind"))
-            return PushNotice(clamp(title, MAX_TITLE), clamp(body, MAX_BODY), uri, needsInput = kind == KIND_NEEDS_INPUT)
+            return PushNotice(clamp(title, MAX_TITLE), clamp(body, MAX_BODY), uri, classOf(kind), ended = kind == KIND_IDLE)
+        }
+
+        /** A kind this app does not know is taken as routine. */
+        private fun classOf(kind: String?): NotificationClass = when (kind) {
+            KIND_NEEDS_INPUT -> NotificationClass.NEEDS_YOU
+            KIND_VERDICT -> NotificationClass.VERDICT
+            else -> NotificationClass.FINISHED
         }
 
         /**

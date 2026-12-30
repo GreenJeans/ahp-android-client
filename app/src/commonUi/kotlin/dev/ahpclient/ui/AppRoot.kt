@@ -161,8 +161,8 @@ private fun Shell(
     // Kept here, above the page switch, so the list keeps its scroll position while the menu is closed and opened.
     val listState = rememberLazyListState()
 
-    val alerts = hostAlerts.forHost(connected?.host?.id)
     val pushIds by (push?.coordinator?.installIds ?: remember { MutableStateFlow(emptyMap()) }).collectAsStateWithLifecycle()
+    val alerts = hostAlerts.forHost(connected?.host?.id, pushIds.keys)
     val pushStatus by (push?.coordinator?.status ?: remember { MutableStateFlow(emptyMap()) }).collectAsStateWithLifecycle()
     val pushArrivals by (push?.coordinator?.arrivals ?: remember { flowOf(PushArrivals.NotRecorded) }).collectAsStateWithLifecycle(PushArrivals.NotRecorded)
     val open = connected?.open

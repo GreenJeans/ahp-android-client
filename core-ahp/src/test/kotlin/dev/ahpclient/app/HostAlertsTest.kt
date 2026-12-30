@@ -79,7 +79,12 @@ class HostAlertsTest {
 
         assertEquals("Push on, last arrived 3h ago · Monitored · Finished alerts on", byId["t-build"])
         assertEquals("Push on, none recorded yet", byId["t-dev"])
-        assertEquals("Finished alerts need monitoring", byId["direct:1"])
+        assertEquals("Finished alerts need monitoring or push", byId["direct:1"])
+        assertEquals(
+            "Push on · Finished alerts on",
+            rows(finished = FinishedChoices(HostChoices(byHost = mapOf("t-build" to true))), pushOn = setOf("t-build"), arrivals = PushArrivals.NotRecorded).first().summary,
+            "push alone is enough to hear of a finish",
+        )
         assertEquals("All off", rows().first().summary)
         assertEquals("Push on", rows(pushOn = setOf("t-build"), arrivals = PushArrivals.NotRecorded).first().summary)
         assertEquals("Requires Pro", rows(pushOn = setOf("t-build"), pro = false).first().summary)
@@ -109,10 +114,10 @@ class HostAlertsTest {
     }
 
     @Test
-    fun `the finished words say that it is off, on, or on without monitoring`() {
-        assertEquals("Requires Pro.", HostAlertText.finishedAll(on = true, monitoring = true, proUnlocked = false))
-        assertEquals("Off: per-session alerts only.", HostAlertText.finishedAll(on = false, monitoring = true, proUnlocked = true))
-        assertEquals("On: you are told when a session stops.", HostAlertText.finishedAll(on = true, monitoring = true, proUnlocked = true))
-        assertEquals("On, but needs Monitor in background.", HostAlertText.finishedAll(on = true, monitoring = false, proUnlocked = true))
+    fun `the finished words say that it is off, on, or on with nothing to hear it by`() {
+        assertEquals("Requires Pro.", HostAlertText.finishedAll(on = true, heard = true, proUnlocked = false))
+        assertEquals("Off: per-session alerts only.", HostAlertText.finishedAll(on = false, heard = true, proUnlocked = true))
+        assertEquals("On: you are told when a session stops.", HostAlertText.finishedAll(on = true, heard = true, proUnlocked = true))
+        assertEquals("On, but needs Monitor in background or this host's notifications.", HostAlertText.finishedAll(on = true, heard = false, proUnlocked = true))
     }
 }
