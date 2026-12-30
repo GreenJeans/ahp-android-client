@@ -1,7 +1,7 @@
 package dev.ahpclient.push
 
 import dev.ahpclient.ahp.PushProtocol
-import dev.ahpclient.http.await
+import dev.ahpclient.http.awaitRead
 import java.io.IOException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -31,7 +31,7 @@ class OkHttpPushRelay(
         }.toString().toRequestBody(JSON)
         val request = okhttp3.Request.Builder().url("$origin/subscribe".toHttpUrl()).post(body).build()
         val text = try {
-            http.newCall(request).await().use { response ->
+            http.newCall(request).awaitRead { response ->
                 if (!response.isSuccessful) throw PushRelayException("The push relay refused the registration (${response.code}).")
                 response.body.string().take(MAX_REPLY)
             }
