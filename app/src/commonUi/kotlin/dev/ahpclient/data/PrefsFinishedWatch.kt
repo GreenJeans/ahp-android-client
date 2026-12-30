@@ -2,23 +2,26 @@ package dev.ahpclient.data
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import dev.ahpclient.app.FinishedWatchSettings
-import dev.ahpclient.state.FinishedWatch
+import dev.ahpclient.state.FinishedChoices
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
-/** Which sessions to tell the user about when they finish: every one, or the ones picked. Off until the user chooses. Not a secret. */
+/** Which sessions to tell the user about when they finish: every one of a host, or the ones picked. Off until the user chooses. Not a secret. */
 class PrefsFinishedWatch(private val dataStore: DataStore<Preferences>) : FinishedWatchSettings {
     // A damaged preferences file reads as "none": no alerts rather than alerts nobody asked for.
-    override val watch: Flow<FinishedWatch> =
-        dataStore.data.map { FinishedWatch(it[ALL] ?: false, it[SESSIONS].orEmpty()) }.catch { emit(FinishedWatch()) }
+    override val watch: Flow<FinishedChoices> =
+        dataStore.data.map { FinishedChoices(ALL.read(it), it[SESSIONS].orEmpty()) }.catch { emit(FinishedChoices()) }
 
-    override suspend fun setAll(on: Boolean) {
-        dataStore.edit { it[ALL] = on }
+    override suspend fun setAll(hostId: String, on: Boolean) {
+        dataStore.edit { ALL.set(it, hostId, on) }
+    }
+
+    override suspend fun forget(hostId: String) {
+        dataStore.edit { ALL.forget(it, hostId) }
     }
 
     override suspend fun setSession(resource: String, on: Boolean) {
@@ -40,7 +43,7 @@ class PrefsFinishedWatch(private val dataStore: DataStore<Preferences>) : Finish
         /** No session address is longer than this. */
         const val MAX_URI = 512
 
-        private val ALL = booleanPreferencesKey("finished_watch_all")
+        private val ALL = HostChoiceKeys("finished_watch_all")
         private val SESSIONS = stringSetPreferencesKey("finished_watch_sessions")
     }
 }

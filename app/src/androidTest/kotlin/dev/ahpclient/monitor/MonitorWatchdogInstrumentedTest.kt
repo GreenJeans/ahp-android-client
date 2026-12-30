@@ -36,18 +36,24 @@ class MonitorWatchdogInstrumentedTest {
     /** What the person had Monitoring set to on this device, put back afterwards: these tests run against the installed app's own data. */
     private var monitoringBefore = false
 
+    /** The check is about the host last used, so there must be one: the device's own, or a made-up one on a fresh install. */
+    private lateinit var hostId: String
+
     @Before
     fun allowNotifications() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
-        monitoringBefore = runBlocking { container.monitor.enabled.first() }
+        runBlocking {
+            hostId = container.lastHost.get() ?: "watchdog-test-host".also { container.lastHost.set(it) }
+            monitoringBefore = container.monitor.choices.first().isOn(hostId)
+        }
         manager.cancel(WARNING_ID)
     }
 
     @After
     fun putMonitoringBack() {
-        runBlocking { container.monitor.setEnabled(monitoringBefore) }
+        runBlocking { container.monitor.setEnabled(hostId, monitoringBefore) }
         if (monitoringBefore) MonitorWatchdog.schedule(context) else MonitorWatchdog.cancel(context)
         manager.cancel(WARNING_ID)
     }
@@ -58,7 +64,7 @@ class MonitorWatchdogInstrumentedTest {
 
     @Test
     fun withMonitoringOnAndNoLiveSessionTheCheckPostsOneWarningThatOpensTheApp() {
-        runBlocking { container.monitor.setEnabled(true) }
+        runBlocking { container.monitor.setEnabled(hostId, true) }
 
         assertEquals(ListenableWorker.Result.success(), runWorker())
         assertEquals(ListenableWorker.Result.success(), runWorker())
@@ -72,7 +78,7 @@ class MonitorWatchdogInstrumentedTest {
 
     @Test
     fun withMonitoringOffTheCheckPostsNothing() {
-        runBlocking { container.monitor.setEnabled(false) }
+        runBlocking { container.monitor.setEnabled(hostId, false) }
 
         assertEquals(ListenableWorker.Result.success(), runWorker())
 
@@ -81,7 +87,7 @@ class MonitorWatchdogInstrumentedTest {
 
     @Test
     fun withTheAppInFrontTheCheckPostsNothing() {
-        runBlocking { container.monitor.setEnabled(true) }
+        runBlocking { container.monitor.setEnabled(hostId, true) }
         container.inForeground = true
         try {
             assertEquals(ListenableWorker.Result.success(), runWorker())

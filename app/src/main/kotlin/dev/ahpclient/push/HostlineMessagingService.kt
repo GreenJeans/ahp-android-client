@@ -3,6 +3,7 @@ package dev.ahpclient.push
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import dev.ahpclient.AhpApp
+import dev.ahpclient.platform.instantNow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -20,19 +21,31 @@ class HostlineMessagingService : FirebaseMessagingService() {
         val data = message.data
         val high = message.priority == RemoteMessage.PRIORITY_HIGH || message.originalPriority == RemoteMessage.PRIORITY_HIGH
         val urgency = data["urgency"]
+        var from: String? = null
         val post = try {
             // FCM gives a data message about ten seconds; the keys are read from the sealed store well inside that. Null: not read in time.
             val keys = runBlocking { withTimeoutOrNull(KEYS_TIMEOUT_MS) { container.pushKeyring.allKeys() } }
             val opened = data["wp"]?.let { wp -> keys?.let { PushDelivery.trialOpen(it) { key -> WebPushCrypto.openBase64(wp, key) } } }
+            from = opened?.hostId
             // No keys at all: nothing can be for this phone any more, so nothing is shown. Keys that could not be read count as some.
             PushDelivery.decide(opened, high, urgency, hasKeys = keys == null || keys.isNotEmpty())
         } catch (_: Exception) {
             PushDelivery.decide(null, high, urgency)
-        } ?: return
+        }
         try {
-            PushNotifier(this, container.pushIntentSecret).post(post)
+            if (post != null) PushNotifier(this, container.pushIntentSecret).post(post)
         } catch (_: RuntimeException) {
             // A notification the system refused (blocked channel, a bad tag): nothing more can be shown from here.
+        }
+        from?.let(::recordArrival)
+    }
+
+    /** The path from [hostId] works: said on its card. After the notification, which matters more, and never at its cost. */
+    private fun recordArrival(hostId: String) {
+        try {
+            runBlocking { withTimeoutOrNull(RECORD_TIMEOUT_MS) { container.pushArrivals.record(hostId, instantNow()) } }
+        } catch (_: Exception) {
+            // The time is not saved: the card goes on showing the one before.
         }
     }
 
@@ -43,5 +56,6 @@ class HostlineMessagingService : FirebaseMessagingService() {
 
     private companion object {
         const val KEYS_TIMEOUT_MS = 5_000L
+        const val RECORD_TIMEOUT_MS = 1_000L
     }
 }

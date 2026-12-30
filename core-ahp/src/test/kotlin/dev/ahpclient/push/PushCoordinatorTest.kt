@@ -4,7 +4,11 @@ import com.microsoft.agenthostprotocol.generated.Implementation
 import dev.ahpclient.ahp.CapabilityPolicy
 import dev.ahpclient.app.ConnectedHost
 import dev.ahpclient.app.HostRef
+import dev.ahpclient.app.PushArrivals
 import dev.ahpclient.direct.DirectHost
+import dev.ahpclient.platform.IOException
+import dev.ahpclient.platform.Instant
+import dev.ahpclient.platform.instantOfEpochMilli
 import dev.ahpclient.state.Backoff
 import dev.ahpclient.state.ConnState
 import dev.ahpclient.state.HostScript
@@ -27,6 +31,20 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+private class MemoryArrivals : PushArrivalStore {
+    override val last = MutableStateFlow<Map<String, Instant>>(emptyMap())
+    var broken = false
+
+    override suspend fun record(hostId: String, at: Instant) {
+        last.value += hostId to at
+    }
+
+    override suspend fun forget(hostId: String) {
+        if (broken) throw IOException("full")
+        last.value -= hostId
+    }
+}
+
 /** Push registration across a real [HostSession]'s connections: the consent folded into each connection's policy, and what follows. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PushCoordinatorTest {
@@ -39,6 +57,8 @@ class PushCoordinatorTest {
     private val installs = InMemoryPushInstallStore()
     private var pro = true
     private var lastOffCalls = 0
+    private val arrivals = MemoryArrivals()
+    private val forgotten = mutableListOf<String>()
 
     /** The phone's push token; deleting it (as FCM does) makes the next read a fresh one. */
     private var fcmToken = "fcm-token"
@@ -63,7 +83,7 @@ class PushCoordinatorTest {
         lateinit var coordinator: PushCoordinator
         val connector = ScriptedConnector(*scripts, policyFor = { CapabilityPolicy.READ.withPush(coordinator.grantFor(hostId)) })
         val session = HostSession(connector, backgroundScope, info, Backoff(), "client-1")
-        coordinator = PushCoordinator(installs, PushRegistrar(keyring, relay, { fcmToken }), "android", { pro }, backgroundScope, isDirect = { it.startsWith("direct:") }, onLastOff = { lastOffCalls++; fcmToken = "fcm-token-$lastOffCalls" })
+        coordinator = PushCoordinator(installs, PushRegistrar(keyring, relay, { fcmToken }), "android", { pro }, backgroundScope, isDirect = { it.startsWith("direct:") }, onLastOff = { lastOffCalls++; fcmToken = "fcm-token-$lastOffCalls" }, arrivalStore = arrivals, onForgotten = { forgotten += it })
         coordinator.attach(MutableStateFlow(listOf(ConnectedHost(HostRef.Direct(DirectHost(hostId, "Desk", "ws://desk:9187")), session))))
         return Rig(connector, session, coordinator)
     }
@@ -276,5 +296,46 @@ class PushCoordinatorTest {
         assertEquals("${dev.ahpclient.ahp.PushProtocol.RELAY_ORIGIN}/e/endpoint-2", host.puts.last()["record"]!!.jsonObject["endpoint"]!!.jsonPrimitive.content)
         assertEquals("kept-install-id", host.puts.last()["id"]!!.jsonPrimitive.content)
         rig.session.stop()
+    }
+
+    @Test
+    fun `when a push last arrived is kept while Notifications are on and dropped when they go off or the host goes`() = runTest {
+        val rig = rig(script(), script(), script())
+        val at = instantOfEpochMilli(1_700_000_000_000)
+        rig.session.start()
+        rig.online(1)
+        assertTrue(rig.coordinator.setEnabled(hostId, true, rig.session))
+        rig.online(2)
+        arrivals.record(hostId, at)
+        assertEquals(PushArrivals.Recorded(mapOf(hostId to at)), rig.coordinator.arrivals.first())
+
+        rig.coordinator.setEnabled(hostId, false, rig.session)
+        assertEquals(PushArrivals.Recorded(), rig.coordinator.arrivals.first())
+        assertTrue(forgotten.isEmpty(), "turning push off is not leaving the host")
+
+        arrivals.record(hostId, at)
+        rig.coordinator.hostRemoved(hostId, null)
+        assertEquals(PushArrivals.Recorded(), rig.coordinator.arrivals.first())
+        assertEquals(listOf(hostId), forgotten)
+    }
+
+    @Test
+    fun `an arrival that cannot be dropped does not stop the switch going off`() = runTest {
+        val rig = rig(script(), script(), script())
+        rig.session.start()
+        rig.online(1)
+        rig.coordinator.setEnabled(hostId, true, rig.session)
+        rig.online(2)
+        arrivals.broken = true
+
+        assertTrue(rig.coordinator.setEnabled(hostId, false, rig.session))
+        assertFalse(rig.coordinator.isOn(hostId))
+    }
+
+    @Test
+    fun `a platform that cannot record arrivals says so rather than that none came`() = runTest {
+        val coordinator = PushCoordinator(installs, PushRegistrar(keyring, relay, { fcmToken }), "ios", { pro }, backgroundScope)
+
+        assertEquals(PushArrivals.NotRecorded, coordinator.arrivals.first())
     }
 }

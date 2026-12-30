@@ -104,6 +104,10 @@ class SessionManager(
     /** The folders the person may start a session in: the host's own sessions' folders, most recently used first, without its working copies. See [RecentFolders]. */
     fun offeredFolders(): List<String> = RecentFolders.from(sessions(), refusals()?.missingFolders?.value.orEmpty())
 
+    /** The agent and folder pairs of the host's own sessions, most recently used first, each one [newSession] would take. See [RecentSetups]. */
+    fun offeredRecents(): List<RecentSetup> =
+        RecentSetups.from(sessions(), agents().mapTo(HashSet()) { it.provider }, refusals()?.missingFolders?.value.orEmpty())
+
     suspend fun setRead(sessionUri: String, read: Boolean): ManageResult =
         action(sessionUri, SessionActions.setRead(read))
 

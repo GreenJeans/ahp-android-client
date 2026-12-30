@@ -462,6 +462,27 @@ class SessionManagerTest {
     }
 
     @Test
+    fun `the recents are read without asking the host anything, and each one can be started`() = runTest {
+        val rig = Rig()
+
+        val recents = rig.manager.offeredRecents()
+
+        assertEquals(listOf("copilotcli" to "file:///work/a"), recents.map { it.provider to it.folder })
+        assertTrue(rig.commands.calls.isEmpty() && rig.commands.resolves.isEmpty() && rig.sent.isEmpty())
+        recents.forEach { assertIs<ManageResult.Done>(rig.manager.newSession(it.provider, it.folder)) }
+    }
+
+    @Test
+    fun `the recents leave out a folder reported missing and an agent no longer offered`() {
+        val rig = Rig()
+        rig.refusals!!.noteMissingFolder("file:///work/a")
+        assertEquals(listOf("file:///work/b"), rig.manager.offeredRecents().map { it.folder })
+
+        rig.agents = listOf(agent("claude", "Claude"))
+        assertEquals(emptyList(), rig.manager.offeredRecents())
+    }
+
+    @Test
     fun `a new session asks the device check naming the agent and folder, then is created in that one folder`() = runTest {
         val rig = Rig()
 

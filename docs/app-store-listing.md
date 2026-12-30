@@ -115,8 +115,8 @@ First iOS release of Hostline:
 | Price | Pick a tier — Android guidance is **$4.99–$9.99** |
 | Display name (≤ 30) | `Hostline Pro` |
 | Description (≤ 45) | `Act for me, approvals, alerts & multi-host` |
-| Review screenshot | [`store-assets/app-store/review/iap.png`](../store-assets/app-store/review/iap.png) — the Hostline Pro purchase dialog (Settings → Pro → Unlock Pro) |
-| Review notes | `Unlocks sending prompts, Face ID tool approvals, session management, notifications and multi-host. Purchase and "Restore purchase" are in Settings → Pro.` |
+| Review screenshot | [`store-assets/app-store/review/iap.png`](../store-assets/app-store/review/iap.png) — the Hostline Pro purchase dialog (Settings → About, legal and Pro → Unlock Pro) |
+| Review notes | `Unlocks sending prompts, Face ID tool approvals, session management, notifications and multi-host. Purchase and "Restore purchase" are in Settings → About, legal and Pro.` |
 
 **Submit the IAP with the first app version** (attach it on the version page under *In-App Purchases and
 Subscriptions*); a first IAP cannot be submitted on its own.
@@ -168,7 +168,7 @@ or user-to-user messaging — chats are between the user and their own agents). 
 
   To review without a host or account: on the first screen tap "Try demo workspace". It opens a built-in, offline sample workspace with live transcripts, file diffs, sub-agent chats and tool approvals.
 
-  The one-time purchase "Hostline Pro" (ahp_pro_unlock) unlocks sending prompts, approving tool calls, session management, notifications and multiple hosts. "Restore purchase" is in Settings → Pro.
+  The one-time purchase "Hostline Pro" (ahp_pro_unlock) unlocks sending prompts, approving tool calls, session management, notifications and multiple hosts. "Restore purchase" is in Settings → About, legal and Pro.
 
   "Sign in with GitHub" uses GitHub's OAuth Device Flow only to list the user's own VS Code tunnels; it is not an account with us.
   ```

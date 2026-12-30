@@ -44,7 +44,9 @@ class DevTunnelsClient(
         val body = get(url, token, tunnelId = null)
         return try {
             // Global listing groups tunnels per region: { value: [ { value: [tunnel, ...] }, ... ] }
-            body.array("value").flatMap { region -> region.jsonObject.array("value") }
+            // An account with no tunnels at all gets {} back - no "value" key - which is an empty
+            // listing, not a malformed one (field-verified 2026-12-29 against an emptied estate).
+            body.arrayOrEmpty("value").flatMap { region -> region.jsonObject.arrayOrEmpty("value") }
                 .mapNotNull { parseTunnel(it.jsonObject) }
                 .filter { it.protocolVersion >= MIN_PROTOCOL_VERSION }
         } catch (e: IllegalArgumentException) {
@@ -149,6 +151,13 @@ class DevTunnelsClient(
 
         private fun JsonObject.array(name: String): JsonArray =
             this[name] as? JsonArray ?: throw DevTunnelsException.Malformed("missing array '$name'")
+
+        /** [array], except that an absent key reads as an empty array. A key present with the wrong type stays Malformed. */
+        private fun JsonObject.arrayOrEmpty(name: String): JsonArray = when (val v = this[name]) {
+            null -> JsonArray(emptyList())
+            is JsonArray -> v
+            else -> throw DevTunnelsException.Malformed("missing array '$name'")
+        }
 
         private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
     }
