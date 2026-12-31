@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 0.2.7 (Android `versionCode 10`)
+- Settings is regrouped so related choices sit together, and hints name the sections by their new names.
+- The new-session screen lists recent sessions, search finds sessions outside the current filters, and a "Now" line marks the running turn in a chat.
+- Notifications are three channels (Needs you, Verdict, Finished); Finished is silent, grouped, and off until chosen.
+- A stall in reading host responses on the device is fixed.
+
 ### Search covers every session
 - Searching the sessions list also finds sessions that the filters or the Archived toggle keep out of it (older than the recent window, started elsewhere, archived, on another chosen facet). They are listed under **"Outside your filters"**, below the matches in the list, and the filters stay as they are. "No sessions match" is now said only when no listed session does.
 
